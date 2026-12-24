@@ -14,6 +14,11 @@ class WindowTest : public QObject {
                 return q;
         return nullptr;
     }
+    void wheel(QPoint point, int delta) {
+        QWheelEvent event(point, win->mapToGlobal(point), {}, QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(win, &event);
+    }
     void click(QString name, double fraction = .5) {
         auto item = find(win->contentItem(), name);
         QVERIFY2(item, qPrintable(name));
@@ -107,6 +112,7 @@ class WindowTest : public QObject {
         g->freeze(1798124400);
         QTest::qWait(200);
         const double shortEdge = std::min(g->width(), g->height());
+        QTRY_VERIFY(!g->moving());
         QVERIFY(g->overview());
         QVERIFY(g->trails());
         const auto mapArea = g->mapRectToScene(g->boundingRect()).toRect();
@@ -115,6 +121,26 @@ class WindowTest : public QObject {
             return win->grabWindow().copy(QRect((mapArea.topLeft() + QPoint(50, 120)) * dpr,
                                                 QSize(mapArea.width() - 130, mapArea.height() - 210) * dpr));
         };
+        if (qEnvironmentVariableIsSet("ORBITVIEW_CAPTURE_FLIGHT")) {
+            QVERIFY(QDir().mkpath("flight"));
+            // Drive the real camera in fixed increments for a reproducible 30 fps clip.
+            auto driver = win->findChild<QObject *>("cameraFrames");
+            QVERIFY(driver);
+            driver->setProperty("running", false);
+            win->setProperty("mask", 63);
+            g->filter(0, 63);
+            g->flyTo(g->search("66113").first().toMap()["idx"].toInt());
+            for (int i = 0; i < 139; ++i) {
+                if (i == 47)
+                    g->smoothZoom(1.55);
+                if (i == 72)
+                    g->flyTo(g->search("25544").first().toMap()["idx"].toInt());
+                driver->setProperty("running", false);
+                g->advance(1. / 30);
+                QVERIFY(win->grabWindow().save(QString("flight/%1.png").arg(i, 3, 10, QChar('0'))));
+            }
+            return;
+        }
         if (qEnvironmentVariableIsSet("ORBITVIEW_CAPTURE_PAN")) {
             g->select(-1);
             QVERIFY(QDir().mkpath("turn"));
@@ -129,6 +155,24 @@ class WindowTest : public QObject {
             }
             return;
         }
+        click("moreFacts");
+        QVERIFY(find(win->contentItem(), "satelliteFacts")->isVisible());
+        QVERIFY(win->grabWindow().save("station.png"));
+        auto facts = find(win->contentItem(), "satelliteFacts");
+        wheel(facts->mapToScene(facts->boundingRect().center()).toPoint(), -480);
+        QTRY_VERIFY(facts->property("contentY").toReal() > 0);
+        QCOMPARE(g->viewZoom(), 1.);
+        click("moreFacts");
+        click("focusTarget");
+        QVERIFY(g->moving());
+        QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, mapArea.center());
+        QVERIFY(!g->moving());
+        QTest::mouseMove(win, mapArea.center() + QPoint(24, 0), 15);
+        QTest::qWait(100);
+        QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, mapArea.center() + QPoint(24, 0));
+        QVERIFY(!g->moving());
+        g->reset();
+        click("moreFacts");
         const auto paths = skyPatch();
         QCOMPARE(g->trailDays(), 180);
         for (int days : {365, 60, 180}) {
@@ -190,9 +234,13 @@ class WindowTest : public QObject {
         g->reset();
         g->select(-1);
         click("closeup");
+        QVERIFY(g->moving());
+        QTRY_VERIFY(g->viewZoom() > 1 && g->viewZoom() < 6.5);
+        QTRY_VERIFY(!g->moving());
         QVERIFY(!g->overview());
         QCOMPARE(g->radiusScale(), .302);
         click("overview");
+        QTRY_VERIFY(!g->moving());
         QVERIFY(g->overview());
         // With the target layers off, both the Earth and the background must repaint.
         click("toggle0");
@@ -220,6 +268,22 @@ class WindowTest : public QObject {
         QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, center + QPoint(180, 20));
         QTRY_VERIFY(patch() != before);
         QVERIFY(stars != starPatch());
+        QVERIFY(g->moving());
+        const auto released = patch();
+        QTest::qWait(90);
+        QVERIFY(released != patch());
+        QTRY_VERIFY(!g->moving());
+        wheel(center, 120);
+        wheel(center, 120);
+        QVERIFY(g->moving());
+        QTRY_VERIFY(g->viewZoom() > 1 && g->viewZoom() < 1.12 * 1.12);
+        QTRY_VERIFY(!g->moving());
+        QCOMPARE(g->viewZoom(), 1.12 * 1.12);
+        QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, center);
+        QTest::mouseMove(win, center + QPoint(60, 5), 15);
+        QTest::qWait(130);
+        QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, center + QPoint(60, 5));
+        QVERIFY(!g->moving());
         const auto turned = patch();
         g->magnify(3);
         QTRY_VERIFY(patch() != turned);
@@ -246,11 +310,31 @@ class WindowTest : public QObject {
         click("soloStarlink");
         QCOMPARE(win->property("mask").toInt(), 32);
         QCOMPARE(g->filteredCount(), g->starlinkCount());
+        QTRY_VERIFY(!g->moving());
         QVERIFY(!g->overview());
         click("link0");
+        QTRY_VERIFY(!g->moving());
+        click("search");
+        for (auto key : {Qt::Key_6, Qt::Key_6, Qt::Key_1, Qt::Key_1, Qt::Key_3, Qt::Key_Return})
+            QTest::keyClick(win, key);
+        QTRY_COMPARE(g->detail()["code"].toString(), QString("66113"));
+        QVERIFY(g->moving());
+        QTRY_VERIFY(!g->moving());
         QTest::qWait(220);
+        QVERIFY(g->selectedRadius() < .5 && g->selectedRadius() >= 0);
         QVERIFY(win->grabWindow().save("starlink.png"));
+        for (int i = 0; i < 12 && !facts->property("atYEnd").toBool(); ++i) {
+            wheel(facts->mapToScene(facts->boundingRect().center()).toPoint(), -120);
+            QTest::qWait(105);
+        }
+        qInfo() << "launch panel scroll" << facts->property("contentY") << facts->height()
+                << facts->property("contentHeight") << facts->isVisible();
+        QTRY_VERIFY_WITH_TIMEOUT(facts->property("atYEnd").toBool(), 1500);
+        QVERIFY(facts->property("contentY").toDouble() > 0);
+        QCOMPARE(g->viewZoom(), 6.5);
+        QVERIFY(win->grabWindow().save("launch.png"));
         click("soloStarlink");
+        QTRY_VERIFY(!g->moving());
         QVERIFY(g->overview());
         QCOMPARE(g->filteredCount(), basic);
         QCOMPARE(win->property("mask").toInt(), 31);
@@ -258,6 +342,7 @@ class WindowTest : public QObject {
         for (auto key : {Qt::Key_4, Qt::Key_4, Qt::Key_7, Qt::Key_1, Qt::Key_4, Qt::Key_Return})
             QTest::keyClick(win, key);
         QTRY_COMPARE(g->detail()["code"].toString(), QString("44714"));
+        QTRY_VERIFY(!g->moving());
         QVERIFY(!g->overview());
         QCOMPARE(win->property("category").toInt(), 0);
         QCOMPARE(win->property("mask").toInt(), 63);
@@ -271,6 +356,7 @@ class WindowTest : public QObject {
             QCOMPARE(g->detail()["kind"].toInt(), k);
             if (k >= 3)
                 QTRY_COMPARE(find(win->contentItem(), "objects")->property("count").toInt(), 24);
+            QTRY_VERIFY(!g->moving());
             QVERIFY(g->overview());
             QTRY_VERIFY(g->selectedRadius() > shortEdge * (k == 2 ? .16 : .30));
             QVERIFY(g->verifyPick());
@@ -289,6 +375,7 @@ class WindowTest : public QObject {
         click("play");
         QCOMPARE(g->clock()["rate"].toInt(), 0);
         QTest::qWait(100);
+        QTRY_VERIFY(!g->moving());
         QVERIFY(win->grabWindow().save("comet.png"));
         QVERIFY(g->selectedRadius() > .41 * shortEdge);
         g->pan(160, 30);
@@ -299,6 +386,7 @@ class WindowTest : public QObject {
         for (auto key : {Qt::Key_1, Qt::Key_0, Qt::Key_1, Qt::Key_7, Qt::Key_7, Qt::Key_8, Qt::Key_Return})
             QTest::keyClick(win, key);
         QTRY_COMPARE(g->detail()["code"].toString(), QString("101778"));
+        QTRY_VERIFY(!g->moving());
         click("filter");
         QTest::keyClick(win, Qt::Key_Home);
         QTest::keyClick(win, Qt::Key_Down);

@@ -29,12 +29,12 @@ ApplicationWindow {
     function soloStarlink() {
         if (mask === 32) {
             mask = savedLayers;
-            globe.frameView(savedOverview);
+            globe.flyView(savedOverview);
             quickKind = -1;
         } else {
             savedLayers = mask;
             savedOverview = globe.overview;
-            globe.frameView(false);
+            globe.flyView(false);
             mask = 32;
             quickKind = 5;
             flybys = false;
@@ -70,7 +70,7 @@ ApplicationWindow {
         if (item.kind === 0 && category !== 1 && groups[category] !== item.group && !(category === 0 && ["空间站", "导航", "科学", "气象"].includes(item.group)))
             category = groups.indexOf(item.group);
         filter();
-        globe.select(item.idx);
+        globe.flyTo(item.idx);
         query.clear();
         globe.forceActiveFocus();
     }
@@ -600,6 +600,15 @@ ApplicationWindow {
         }
         Globe {
             id: globe
+            cardBounds: {
+                const panel = satCard.visible ? satCard : card;
+                return Qt.rect(panel.x, panel.y, panel.width, panel.height);
+            }
+            FrameAnimation {
+                objectName: "cameraFrames"
+                running: globe.moving
+                onTriggered: globe.advance(frameTime)
+            }
             earthMap: baseMap
             objectName: "globe"
             anchors.fill: parent
@@ -619,6 +628,7 @@ ApplicationWindow {
                 cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
                 onPressed: m => {
                     globe.forceActiveFocus();
+                    globe.beginDrag();
                     last = origin = Qt.point(m.x, m.y);
                     dragged = false;
                 }
@@ -627,15 +637,36 @@ ApplicationWindow {
                         if (Math.hypot(m.x - origin.x, m.y - origin.y) > 4)
                             dragged = true;
                         if (dragged)
-                            globe.pan(m.x - last.x, m.y - last.y);
+                            globe.dragBy(m.x - last.x, m.y - last.y);
                         last = Qt.point(m.x, m.y);
                     }
                 }
                 onReleased: m => {
-                    if (!dragged)
+                    if (dragged)
+                        globe.releaseDrag();
+                    else
                         globe.pick(m.x, m.y);
                 }
-                onWheel: e => globe.magnify(Math.pow(1.12, e.angleDelta.y / 120))
+                onCanceled: globe.beginDrag()
+                onWheel: e => globe.smoothZoom(Math.pow(1.12, e.pixelDelta.y ? e.pixelDelta.y / 60 : e.angleDelta.y / 120))
+            }
+        }
+        SatelliteCard {
+            id: satCard
+            x: 22
+            y: 22
+            width: win.width < 1150 ? 272 : 306
+            maxHeight: globe.height - 95
+            dataRow: win.info
+            following: win.time.following
+            visible: info.kind === 0 || info.kind === 5
+            onDismiss: globe.select(-1)
+            onTrack: globe.follow()
+            Connections {
+                target: globe
+                function onTargetOpened() {
+                    satCard.openDetails();
+                }
             }
         }
         Panel {
@@ -645,7 +676,7 @@ ApplicationWindow {
             y: 22
             width: win.width < 1150 ? 232 : 261
             height: 191
-            visible: info.idx !== undefined
+            visible: info.idx !== undefined && !satCard.visible
             MouseArea {
                 anchors.fill: parent
                 onWheel: e => e.accepted = true
@@ -772,13 +803,13 @@ ApplicationWindow {
                 objectName: "overview"
                 text: "天体总览"
                 active: globe.overview
-                onClicked: globe.frameView(true)
+                onClicked: globe.flyView(true)
             }
             ToolKey {
                 objectName: "closeup"
                 text: "卫星近景"
                 active: !globe.overview
-                onClicked: globe.frameView(false)
+                onClicked: globe.flyView(false)
             }
         }
         Column {
@@ -789,24 +820,25 @@ ApplicationWindow {
             ToolKey {
                 glyph: "plus"
                 hint: "放大"
-                onClicked: globe.magnify(1.25)
+                onClicked: globe.smoothZoom(1.25)
             }
             ToolKey {
                 glyph: "minus"
                 hint: "缩小"
-                onClicked: globe.magnify(.8)
+                onClicked: globe.smoothZoom(.8)
             }
             ToolKey {
+                objectName: "focusTarget"
                 glyph: "focus"
                 hint: "定位所选目标"
                 enabled: info.idx !== undefined
                 opacity: enabled ? 1 : .5
-                onClicked: globe.select(info.idx)
+                onClicked: globe.flyTo(info.idx)
             }
             ToolKey {
                 glyph: "earth"
                 hint: "重置地球视角"
-                onClicked: globe.reset()
+                onClicked: globe.flyHome()
             }
             ToolKey {
                 glyph: "scale"

@@ -128,6 +128,55 @@ class Check : public QObject {
         g.select(1);
         QVERIFY(g.overview());
     }
+    void satelliteFacts() {
+        Globe g;
+        g.freeze(1798124400);
+        g.filter(1, 63);
+        g.select(g.search("66113").first().toMap()["idx"].toInt());
+        const auto sat = g.detail();
+        QCOMPARE(sat["designator"], "2025-236AD");
+        QCOMPARE(sat["launch"], "2025-10-19");
+        QCOMPARE(sat["site"], "美国加州范登堡");
+        QCOMPARE(sat["owner"], "美国");
+        QCOMPARE(sat["period"], "93.8 分钟");
+        QCOMPARE(sat["orbit"], "近地轨道");
+        QCOMPARE(sat["inclination"], "53.16°");
+        QCOMPARE(illumination({{1, 0, 0}, 7000}, {{1, 0, 0}, au}), "阳光照射");
+        QCOMPARE(illumination({{-1, 0, 0}, 7000}, {{1, 0, 0}, au}), "地球本影");
+        const float a = asin(earth / 7000.);
+        QCOMPARE(illumination({{-cosf(a), sinf(a), 0}, 7000}, {{1, 0, 0}, au}), "地球半影");
+        g.select(g.search("25544").first().toMap()["idx"].toInt());
+        QCOMPARE(g.detail()["launch"], "1998-11-20");
+        QCOMPARE(g.detail()["title"], "国际空间站");
+    }
+    void cameraMotion() {
+        Globe g;
+        g.freeze(1798124400);
+        g.smoothZoom(1.25);
+        g.smoothZoom(1.25);
+        QCOMPARE(g.viewZoom(), 1.);
+        g.advance(.05);
+        QVERIFY(g.viewZoom() > 1 && g.viewZoom() < 1.5625);
+        g.advance(1);
+        QCOMPARE(g.viewZoom(), 1.5625);
+        QVERIFY(!g.moving());
+        g.flyTo(g.search("25544").first().toMap()["idx"].toInt());
+        g.advance(.2);
+        QVERIFY(g.moving());
+        g.beginDrag();
+        auto frozen = g.viewZoom();
+        g.advance(2);
+        QCOMPARE(g.viewZoom(), frozen);
+        g.flyView(false);
+        g.advance(2);
+        QCOMPARE(g.viewZoom(), 6.5);
+        g.flyHome();
+        g.advance(2);
+        QCOMPARE(g.viewZoom(), 1.);
+        g.smoothZoom(1e6);
+        g.advance(2);
+        QCOMPARE(g.viewZoom(), 32.5);
+    }
     void controls() {
         qputenv("MAPNATIVE_OFFLINE", "1");
         Globe g;

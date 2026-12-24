@@ -18,6 +18,8 @@ void registerOrbitTypes();
 
 class Globe : public QQuickItem {
     Q_OBJECT
+    Q_PROPERTY(QRectF cardBounds MEMBER cardBounds NOTIFY cardBoundsChanged)
+    Q_PROPERTY(bool moving READ moving NOTIFY movingChanged)
     Q_PROPERTY(int trailDays READ trailDays WRITE setTrailDays NOTIFY trailDaysChanged)
     Q_PROPERTY(bool trails READ trails WRITE setTrails NOTIFY trailsChanged)
     Q_PROPERTY(double viewZoom READ viewZoom NOTIFY viewZoomChanged)
@@ -74,6 +76,15 @@ class Globe : public QQuickItem {
     Q_INVOKABLE void select(int index, bool center = true);
     Q_INVOKABLE void filter(int group, int layers);
     Q_INVOKABLE QVariantList search(QString text) const;
+    bool moving() const { return motion != Idle; }
+    Q_INVOKABLE void advance(double seconds);
+    Q_INVOKABLE void beginDrag();
+    Q_INVOKABLE void dragBy(double dx, double dy);
+    Q_INVOKABLE void releaseDrag();
+    Q_INVOKABLE void smoothZoom(double factor);
+    Q_INVOKABLE void flyTo(int index);
+    Q_INVOKABLE void flyView(bool wide);
+    Q_INVOKABLE void flyHome();
     Q_INVOKABLE void pan(double dx, double dy);
     Q_INVOKABLE void magnify(double factor);
     Q_INVOKABLE void reset();
@@ -95,6 +106,9 @@ class Globe : public QQuickItem {
     }
     bool verifyPick();
   signals:
+    void cardBoundsChanged();
+    void targetOpened();
+    void movingChanged();
     void trailsChanged();
     void trailDaysChanged();
     void viewZoomChanged();
@@ -114,6 +128,17 @@ class Globe : public QQuickItem {
     bool loadPasses(QByteArray data, QString origin);
     void fetchPasses();
     static constexpr double closeZoom = 6.5;
+    enum Motion { Idle, Glide, Zoom, Flight } motion = Idle;
+    struct FlightState {
+        QPointF from, goal;
+        double fromZoom = 1, goalZoom = 1, pullback = 0, duration = 0, elapsed = 0;
+        bool toSelection = false;
+    } flight;
+    QPointF velocity;
+    QElapsedTimer pointerClock;
+    void changeMotion(Motion next);
+    void startFlight(QPointF goal, double targetZoom, bool toSelection);
+    QPointF selectionCenter() const;
     void aimAtSelection();
     void setZoom(double value);
     void updateCamera();
@@ -131,7 +156,7 @@ class Globe : public QQuickItem {
         double radius = 12;
     };
     std::vector<Hit> hits;
-    QRectF labelBox;
+    QRectF labelBox, cardBounds;
     std::vector<std::pair<QRectF, int>> captions;
     QString message, root, cache, source;
     QStringList groups = {"精选", "全部", "空间站", "导航", "气象", "对地观测", "科学", "通信", "其他"};

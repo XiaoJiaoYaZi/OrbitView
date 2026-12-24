@@ -15,6 +15,22 @@ const QByteArray url = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active
 QString date(double t, QString format = "yyyy-MM-dd  HH:mm:ss") {
     return QDateTime::fromSecsSinceEpoch(qint64(t), QTimeZone::UTC).toString(format);
 }
+struct Launch {
+    QString date, site, owner;
+};
+const QHash<int, Launch> &launches() {
+    static const auto records = [] {
+        QHash<int, Launch> data;
+        for (auto &line : read(":/assets/launch.tsv").split('\n')) {
+            const auto fields = line.trimmed().split('\t');
+            if (fields.size() == 4)
+                data.insert(fields[0].toInt(), Launch{QString::fromLatin1(fields[1]), QString::fromUtf8(fields[2]),
+                                                      QString::fromUtf8(fields[3])});
+        }
+        return data;
+    }();
+    return records;
+}
 QString num(double x, int digits = 0) {
     return QLocale(QLocale::English).toString(x, 'f', digits);
 }
@@ -84,6 +100,7 @@ void Globe::geometryChange(const QRectF &geometry, const QRectF &old) {
 }
 Globe::Globe() : moon(":/assets/moon.jpg") {
     setFlag(ItemHasContents);
+    connect(this, &Globe::cardBoundsChanged, this, &Globe::update);
     offline = qgetenv("MAPNATIVE_OFFLINE") == "1" || QCoreApplication::arguments().contains("--offline");
     auto db = qEnvironmentVariable("MAPNATIVE_CACHE_DB", qEnvironmentVariable("MAPBOX_CACHE_DB"));
 #ifdef Q_OS_WIN
@@ -333,7 +350,9 @@ void Globe::updateFrame() {
         tracking = false;
     }
     updateTrack();
-    if (tracking && selected >= 0)
+    if (motion == Flight && flight.toSelection && selected < 0)
+        changeMotion(Idle);
+    if (tracking && selected >= 0 && motion != Flight)
         aimAtSelection();
     updateCamera();
     emit changed();
@@ -379,6 +398,7 @@ void Globe::filter(int g, int mask) {
 void Globe::select(int j, bool center) {
     if (j >= int(objects.size()) || j < -1 || (j >= 0 && !enabled(j)))
         return;
+    changeMotion(Idle);
     selected = j;
     tracking = false;
     if (j >= 0) {
@@ -392,12 +412,16 @@ void Globe::select(int j, bool center) {
     emit changed();
     updateCamera();
 }
-void Globe::aimAtSelection() {
+QPointF Globe::selectionCenter() const {
     const auto &p = positions[selected];
     // Aim across the line of sight for distant bodies so their bearing remains defined.
     const bool distant = selected < naturalCount;
-    lon = std::remainder(p.lon() - (distant ? 90. : 0.), 360.);
-    lat = distant ? 0. : p.lat();
+    return {std::remainder(p.lon() - (distant ? 90. : 0.), 360.), distant ? 0. : p.lat()};
+}
+void Globe::aimAtSelection() {
+    const auto center = selectionCenter();
+    lon = center.x();
+    lat = center.y();
 }
 void Globe::setZoom(double value) {
     if (zoom != value) {
@@ -406,6 +430,7 @@ void Globe::setZoom(double value) {
     }
 }
 void Globe::frameView(bool wide) {
+    changeMotion(Idle);
     setZoom(wide ? 1. : closeZoom);
     if (tracking && wide != (selected < naturalCount)) {
         tracking = false;
@@ -414,6 +439,7 @@ void Globe::frameView(bool wide) {
     updateCamera();
 }
 void Globe::reset() {
+    changeMotion(Idle);
     setZoom(layers && !(layers & 30) ? closeZoom : 1.);
     tracking = false;
     lon = std::remainder(positions[0].lon() + 74, 360.);
@@ -426,8 +452,10 @@ void Globe::follow() {
         return;
     tracking = !tracking;
     if (tracking)
-        setZoom(selected < naturalCount ? 1. : closeZoom);
-    updateFrame();
+        startFlight(selectionCenter(), selected < naturalCount ? 1. : closeZoom, true);
+    else
+        changeMotion(Idle);
+    emit changed();
 }
 void Globe::pan(double x, double y) {
     if (tracking) {
@@ -461,6 +489,8 @@ void Globe::pick(double x, double y) {
         }
     }
     select(id, false);
+    if (id >= 0)
+        emit targetOpened();
 }
 double Globe::selectedRadius() const {
     for (const auto &hit : hits)
@@ -529,6 +559,40 @@ QVariantMap Globe::detail() const {
         latitude = phi / rad;
         lv = num(r * cos(phi) + z * sin(phi) - a * sqrt(1 - e2 * sin(phi) * sin(phi)), 1) + " km";
         rv = num(p.speed, 2) + " km/s";
+        const auto &sat = b.sat;
+        const double period = 2 * M_PI / sat.no_kozai;
+        const double low = sat.altp * sat.radiusearthkm, high = sat.alta * sat.radiusearthkm;
+        const auto launch = launches().value(b.id.toInt());
+        const double age = start + offset - b.epoch;
+        const auto span = std::abs(age) < 3600 ? num(std::floor(std::abs(age) / 60)) + " 分钟"
+                                               : num(std::abs(age) / 3600, 1) + " 小时";
+        o.insert("orbit", high < 2000                       ? "近地轨道"
+                          : std::abs(period - 1436.07) < 15 ? "地球同步轨道"
+                          : low > 35786                     ? "高地球轨道"
+                          : high < 35786 && low >= 2000     ? "中地球轨道"
+                                                            : "椭圆轨道");
+        o.insert("designator", b.designator);
+        o.insert("speedHour", num(p.speed * 3600) + " km/h");
+        o.insert("light", illumination(p, positions[0]));
+        o.insert("period", num(period, 1) + " 分钟");
+        o.insert("apsides", num(low) + " / " + num(high) + " km");
+        o.insert("inclination", num(b.i, 2) + "°");
+        o.insert("eccentricity", num(sat.ecco, 6));
+        o.insert("epoch", date(b.epoch, "yyyy-MM-dd HH:mm"));
+        o.insert("age", std::abs(age) < 60 ? QString("此刻") : span + (age < 0 ? "后" : "前"));
+        o.insert("owner", launch.owner);
+        o.insert("launch", launch.date);
+        o.insert("site", launch.site);
+        if (b.id == "25544") {
+            o.insert("title", "国际空间站");
+            o.insert("agency", "NASA、Roscosmos、ESA、JAXA、CSA");
+            o.insert("summary", "国际空间站是一座在轨实验室。1998 年首个舱段升空，2000 年 11 "
+                                "月起持续有人驻留。这里的发射资料对应首个舱段“曙光号”。");
+        } else if (b.id == "48274") {
+            o.insert("title", "中国空间站 · 天和核心舱");
+        } else if (b.id == "20580") {
+            o.insert("title", "哈勃空间望远镜");
+        }
     } else {
         left = "距地心";
         lv = p.km > 1e6 ? num(p.km / au, 4) + " AU" : num(p.km) + " km";

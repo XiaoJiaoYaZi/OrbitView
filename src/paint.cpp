@@ -525,7 +525,7 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         occupied.emplace_back(center - QPointF(keepClear, keepClear), QSizeF(2 * keepClear, 2 * keepClear));
         occupied.insert(occupied.end(), tails.begin(), tails.end());
         if (selected >= 0) {
-            occupied.emplace_back(18, 18, 270, 200);
+            occupied.push_back(cardBounds.adjusted(-5, -5, 5, 5));
             occupied.push_back(labelBox);
         }
         for (const auto &hit : hits) {

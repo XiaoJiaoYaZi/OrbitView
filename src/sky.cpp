@@ -61,6 +61,7 @@ Fleet parse(const QByteArray &csv) {
             continue;
         Body b{Satellite, QString::fromUtf8(f[0]), QString::number(id), {}};
         b.group = classify(b.name);
+        b.designator = QString::fromLatin1(f[1]);
         b.epoch = dt.toMSecsSinceEpoch() / 1000.;
         b.i = v[5];
         // Vallado's identifier field holds only five characters. It is metadata,
@@ -91,6 +92,19 @@ std::vector<Body> bodies() {
                        r["w"].toDouble() * rad, r["tp"].toDouble()});
     }
     return out;
+}
+QString illumination(const Position &satellite, const Position &sun) {
+    // Angular discs as seen by the spacecraft. Use the actual distances, independent of display scale.
+    const auto toSun = sun.direction * float(sun.km) - satellite.direction * float(satellite.km);
+    const double separation =
+        acos(std::clamp(-double(QVector3D::dotProduct(satellite.direction, toSun.normalized())), -1., 1.));
+    const double earthAngle = asin(std::min(1., earth / satellite.km));
+    const double sunAngle = asin(std::min(1., 695700. / toSun.length()));
+    if (separation < earthAngle - sunAngle)
+        return "地球本影";
+    if (separation < earthAngle + sunAngle)
+        return "地球半影";
+    return "阳光照射";
 }
 double siderealAngle(double utc) {
     return std::remainder(280.460625 + 360.985647364 * (utc / 86400. - 10957.5), 360.) * rad;

@@ -20,9 +20,11 @@ struct Body {
     QString name, id, group;
     double epoch = 0, a = 0, e = 0, i = 0, node = 0, w = 0, tp = 0;
     elsetrec sat{};
+    QString designator;
     Position at(double utc) const;
 };
 // Rotate all samples into the same equatorial frame before projecting an arc.
+QString illumination(const Position &satellite, const Position &sun);
 double siderealAngle(double utc);
 QVector3D rotateZ(QVector3D v, double angle);
 constexpr int arcDays = 365, stepsPerDay = 2, halfArc = arcDays * stepsPerDay;
