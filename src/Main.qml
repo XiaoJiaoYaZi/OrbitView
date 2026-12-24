@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Orbit 1.0
+import MapNative 1.0
 
 ApplicationWindow {
     id: win
@@ -15,20 +16,35 @@ ApplicationWindow {
     readonly property color ink: "#e7effa"
     readonly property color muted: "#8da4bb"
     readonly property color cyan: "#69ead1"
-    readonly property var icons: ["sat", "sun", "moon", "comet", "rock"]
-    readonly property var names: ["人造卫星", "太阳", "月亮", "彗星", "小行星"]
-    readonly property var groups: ["精选", "全部", "空间站", "星链", "导航", "气象", "对地观测", "科学", "通信", "其他"]
+    readonly property var icons: ["sat", "sun", "moon", "comet", "rock", "starlink"]
+    readonly property var names: ["其他卫星", "太阳", "月亮", "彗星", "小行星", "星链"]
+    readonly property var groups: ["精选", "全部", "空间站", "导航", "气象", "对地观测", "科学", "通信", "其他"]
     readonly property var info: globe.detail
     readonly property var time: globe.clock
     property int mask: 31
     property int category: 0
+    property int savedLayers: 31
+    property int catalogRevision: 0
+    function soloStarlink() {
+        if (mask === 32) {
+            mask = savedLayers;
+            quickKind = -1;
+        } else {
+            savedLayers = mask;
+            mask = 32;
+            quickKind = 5;
+            flybys = false;
+            objects.positionViewAtBeginning();
+        }
+        filter();
+    }
     property bool flybys: false
     property bool actual: false
     property var results: []
     property var shortcuts: []
     property int quickKind: -1
     function jump(kind) {
-        let matches = shortcuts.filter(o => o.kind === kind);
+        let matches = kind === 5 ? (globe.starlinkCount ? [globe.starlinkAt(0)] : []) : shortcuts.filter(o => o.kind === kind);
         if (!matches.length)
             return;
         flybys = false;
@@ -40,8 +56,12 @@ ApplicationWindow {
         globe.filter(category, mask);
     }
     function choose(item) {
-        if (!item)
+        if (!item || item.idx === undefined)
             return;
+        if (query.text.length && (item.kind === 5 || quickKind === 5)) {
+            quickKind = item.kind === 5 ? 5 : -1;
+            flybys = false;
+        }
         mask |= 1 << item.kind;
         if (item.kind === 0 && category !== 1 && groups[category] !== item.group && !(category === 0 && ["空间站", "导航", "科学", "气象"].includes(item.group)))
             category = groups.indexOf(item.group);
@@ -51,6 +71,7 @@ ApplicationWindow {
         globe.forceActiveFocus();
     }
     function populate() {
+        ++catalogRevision;
         let a = [];
         for (let code of ["25544", "48274", "20580"]) {
             let match = globe.search(code);
@@ -59,7 +80,11 @@ ApplicationWindow {
         }
         shortcuts = a.concat(Array.from(globe.catalog));
     }
-    Component.onCompleted: populate()
+    Component.onCompleted: {
+        populate();
+        if (Qt.application.arguments.includes("--starlink") && globe.starlinkCount)
+            soloStarlink();
+    }
     Shortcut {
         sequence: "Escape"
         onActivated: {
@@ -115,7 +140,7 @@ ApplicationWindow {
             }
             Caption {
                 Layout.fillWidth: true
-                text: entry.itemData.name
+                text: entry.itemData.name || ""
                 color: info.idx === entry.itemData.idx ? cyan : ink
                 font.pixelSize: 13
             }
@@ -237,24 +262,37 @@ ApplicationWindow {
                         Layout.fillWidth: true
                     }
                     ToolKey {
-                        text: mask === 31 ? "全部关闭" : "全部开启"
+                        objectName: "soloStarlink"
+                        text: mask === 32 ? "恢复" : "只看星链"
+                        active: mask === 32
+                        implicitWidth: 62
+                        implicitHeight: 24
+                        enabled: globe.starlinkCount > 0
+                        flatStyle: true
+                        onClicked: soloStarlink()
+                    }
+                    ToolKey {
+                        objectName: "allLayers"
+                        implicitWidth: 58
+                        text: mask === 63 ? "全部关闭" : "全部开启"
                         flatStyle: true
                         height: 24
                         implicitHeight: 24
                         onClicked: {
-                            mask = mask === 31 ? 0 : 31;
+                            mask = mask === 63 ? 0 : 63;
                             filter();
                         }
                     }
                 }
                 Repeater {
-                    model: 5
+                    model: [0, 5, 1, 2, 3, 4]
                     delegate: AbstractButton {
                         id: layer
-                        required property int index
+                        required property int modelData
+                        readonly property int index: modelData
                         objectName: "layer" + index
                         Layout.fillWidth: true
-                        Layout.preferredHeight: win.height < 750 ? 35 : 42
+                        Layout.preferredHeight: win.height < 750 ? 32 : 40
                         hoverEnabled: true
                         readonly property bool on: !!(mask & (1 << index))
                         Accessible.name: names[index]
@@ -283,7 +321,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                             }
                             Caption {
-                                text: [globe.count.toLocaleString(Qt.locale("en_US"), "f", 0), "1", "1", "6", "6"][layer.index]
+                                text: [(globe.count - globe.starlinkCount).toLocaleString(Qt.locale("en_US"), "f", 0), "1", "1", "6", "6", globe.starlinkCount.toLocaleString(Qt.locale("en_US"), "f", 0)][layer.index]
                                 font.family: "Consolas"
                                 font.pixelSize: 13
                             }
@@ -348,7 +386,7 @@ ApplicationWindow {
                     contentItem: Caption {
                         leftPadding: 9
                         verticalAlignment: Text.AlignVCenter
-                        text: "卫星分类     " + groups[category] + "  ·  " + globe.filteredCount.toLocaleString(Qt.locale("en_US"), "f", 0)
+                        text: ((mask & 1) ? "分类  " + groups[category] : (mask & 32) ? "仅星链" : "卫星已关闭") + "   ·   共显示 " + globe.filteredCount.toLocaleString(Qt.locale("en_US"), "f", 0)
                         color: ink
                     }
                     indicator: Glyph {
@@ -405,12 +443,24 @@ ApplicationWindow {
                 }
                 ListView {
                     id: objects
+                    objectName: "objects"
                     Layout.fillHeight: true
                     Layout.fillWidth: true
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
-                    model: flybys ? globe.approaches : quickKind < 0 ? shortcuts : shortcuts.filter(o => o.kind === quickKind)
-                    delegate: flybys ? pass : quick
+                    model: flybys ? globe.approaches : quickKind === 5 ? globe.starlinkCount : quickKind < 0 ? shortcuts : shortcuts.filter(o => o.kind === quickKind)
+                    delegate: flybys ? pass : quickKind === 5 ? linkRow : quick
+                    Component {
+                        id: linkRow
+                        CatalogRow {
+                            required property int index
+                            itemData: {
+                                return win.catalogRevision > 0 ? globe.starlinkAt(index) : {};
+                            }
+                            objectName: "link" + index
+                            width: objects.width
+                        }
+                    }
                     spacing: 1
                     ScrollBar.vertical: ScrollBar {
                         width: 5
@@ -419,7 +469,7 @@ ApplicationWindow {
                         id: quick
                         CatalogRow {
                             required property var modelData
-                            itemData: modelData
+                            itemData: typeof modelData === "object" ? modelData : {}
                             width: objects.width
                         }
                     }
@@ -515,39 +565,38 @@ ApplicationWindow {
         anchors.left: side.right
         anchors.right: parent.right
         height: parent.height
-        Rectangle {
+        MapItem {
+            id: baseMap
+            objectName: "earth"
             anchors.fill: globe
-            clip: true
-            color: "#030918"
-            Image {
-                anchors.fill: parent
-                source: "qrc:/assets/stars.png"
-                opacity: .6
-            }
-            ShaderEffect {
-                objectName: "earth"
-                anchors.centerIn: parent
-                anchors.alignWhenCentered: false
-                readonly property real radius: globe.radiusScale * Math.min(parent.width, parent.height)
-                width: radius * 2.46
-                height: width
-                readonly property vector3d eye: globe.eye
-                readonly property vector3d east: globe.east
-                readonly property vector3d north: globe.north
-                readonly property vector3d sun: globe.sun
-                property Image dayMap: Image {
-                    source: "qrc:/assets/day.jpg"
-                    visible: false
-                }
-                property Image lightMap: Image {
-                    source: "qrc:/assets/lights-water.png"
-                    visible: false
-                }
-                fragmentShader: "qrc:/src/earth.frag.qsb"
-            }
+            enabled: false
+            latitude: 0
+            longitude: 0
+            zoom: 1.68
+            styleJson: JSON.stringify({
+                version: 8,
+                projection: {
+                    name: "globe"
+                },
+                sources: {},
+                fog: {
+                    "space-color": "#030918",
+                    "star-intensity": 0
+                },
+                layers: [
+                    {
+                        id: "ocean",
+                        type: "background",
+                        paint: {
+                            "background-color": "#030918"
+                        }
+                    }
+                ]
+            })
         }
         Globe {
             id: globe
+            earthMap: baseMap
             objectName: "globe"
             anchors.fill: parent
             anchors.bottomMargin: 92
@@ -624,7 +673,7 @@ ApplicationWindow {
                     }
                 }
                 Caption {
-                    text: (info.group || "") + "   /   " + (info.kind === 0 ? "NORAD " : "") + (info.code || "")
+                    text: (info.group || "") + "   /   " + (info.kind === 0 || info.kind === 5 ? "NORAD " : "") + (info.code || "")
                     Layout.fillWidth: true
                 }
                 Separator {
@@ -745,7 +794,7 @@ ApplicationWindow {
             anchors.rightMargin: 24
             anchors.bottom: globe.bottom
             anchors.bottomMargin: 14
-            text: "NASA  /  MPC  /  JPL"
+            text: "MapNative    ·    NASA  /  MPC  /  JPL"
             font.letterSpacing: 1
         }
         Rectangle {

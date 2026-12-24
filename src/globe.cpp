@@ -4,6 +4,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
+#include <QQmlEngine>
+#include <QQuickWindow>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QtConcurrentMap>
@@ -25,6 +27,61 @@ bool save(QString file, QByteArray bytes) {
     return f.open(QFile::WriteOnly) && f.write(bytes) == bytes.size() && f.commit();
 }
 } // namespace
+bool configureMapNative() {
+    const auto backend = qgetenv("QSG_RHI_BACKEND").toLower();
+    const bool vulkan =
+        backend == "vulkan" || backend == "d3d11" || qgetenv("MAPNATIVE_RENDER_BACKEND").toLower() == "vulkan";
+    if (vulkan && !QMapNative::enableVulkanRendering())
+        return false;
+    auto api = !vulkan               ? QSGRendererInterface::OpenGL
+               : backend == "vulkan" ? QSGRendererInterface::Vulkan
+                                     : QSGRendererInterface::Direct3D11;
+    QQuickWindow::setGraphicsApi(api);
+    QMapNativeSettings settings;
+    settings.setCacheDatabasePath(":memory:");
+    MapItem::setDefaultSettings(settings);
+    return true;
+}
+void registerOrbitTypes() {
+    qmlRegisterType<MapItem>("MapNative", 1, 0, "MapItem");
+    qmlRegisterType<Globe>("Orbit", 1, 0, "Globe");
+}
+void Globe::setEarthMap(MapItem *item) {
+    if (map == item)
+        return;
+    if (map)
+        disconnect(map, nullptr, this, nullptr);
+    map = item;
+    styleReady = false;
+    if (!map)
+        return;
+    auto install = [this] {
+        const auto atlas =
+            QMapNativeOrbitalCamera::earthAtlas(QImage(":/assets/day.jpg"), QImage(":/assets/lights-water.png"));
+        map->setStyleImage("mapnative-ifs-clouds-v1", atlas);
+        styleReady = true;
+        lastHeader = {};
+        syncEarth();
+    };
+    connect(map, &MapItem::styleLoaded, this, install);
+    if (map->isLoaded())
+        install();
+}
+void Globe::syncEarth() {
+    if (!map || !styleReady || width() < 2 || height() < 2)
+        return;
+    QMapNativeOrbitalCamera camera(lat, lon, size(), radiusScale() * std::min(width(), height()), actual);
+    auto header = camera.frameHeader(sun());
+    if (header == lastHeader)
+        return;
+    lastHeader = header;
+    map->setStyleImage("mapnative-constellations-v1", header);
+}
+void Globe::geometryChange(const QRectF &geometry, const QRectF &old) {
+    QQuickItem::geometryChange(geometry, old);
+    if (geometry.size() != old.size())
+        updateCamera();
+}
 Globe::Globe() : moon(":/assets/moon.jpg") {
     setFlag(ItemHasContents);
     offline = qgetenv("MAPNATIVE_OFFLINE") == "1" || QCoreApplication::arguments().contains("--offline");
@@ -85,7 +142,8 @@ void Globe::load(Fleet fleet) {
     objects = bodies();
     naturalCount = int(objects.size());
     median = fleet.median;
-    auto current = QDateTime::currentSecsSinceEpoch();
+    auto current =
+        qEnvironmentVariableIsSet("ORBITVIEW_FIXTURES") ? qint64(1798124400) : QDateTime::currentSecsSinceEpoch();
     replay = std::abs(current - median) > 3 * 86400;
     start = replay ? median : current;
     offset = 0;
@@ -94,6 +152,10 @@ void Globe::load(Fleet fleet) {
     for (auto &b : fleet.rows)
         if (std::abs(b.epoch - start) <= 3 * 86400 && b.at(start).km > 0)
             objects.push_back(std::move(b));
+    starlinks.clear();
+    for (int i = naturalCount; i < int(objects.size()); ++i)
+        if (objects[i].group == "星链")
+            starlinks.push_back(i);
     positions.resize(objects.size());
     list.clear();
     for (int j = 0; j < naturalCount; ++j)
@@ -102,6 +164,8 @@ void Globe::load(Fleet fleet) {
     for (int j = 0; j < int(objects.size()); ++j)
         if (objects[j].id == previous)
             selected = j;
+    if (selected >= 0 && !enabled(selected))
+        selected = -1;
     if (selected < 0)
         tracking = false;
     rebuildFilter();
@@ -202,9 +266,16 @@ void Globe::fetchPasses() {
             save(path, bytes);
     });
 }
+QVariantMap Globe::starlinkAt(int index) const {
+    return index >= 0 && index < starlinkCount() ? row(starlinks[index]) : QVariantMap{};
+}
 QVariantMap Globe::row(int j) const {
     auto &o = objects[j];
-    return {{"idx", j}, {"name", o.name}, {"code", o.id}, {"kind", int(o.kind)}, {"group", o.group}};
+    return {{"idx", j},
+            {"name", o.name},
+            {"code", o.id},
+            {"kind", o.group == "星链" ? 5 : int(o.kind)},
+            {"group", o.group}};
 }
 QVariantList Globe::search(QString query) const {
     auto q = query.trimmed();
@@ -223,6 +294,8 @@ QVariantList Globe::search(QString query) const {
 }
 bool Globe::enabled(int j) const {
     auto &o = objects[j];
+    if (o.group == "星链")
+        return layers & 32;
     if (!(layers & (1 << o.kind)))
         return false;
     if (o.kind != Satellite || group == 1)
@@ -232,11 +305,7 @@ bool Globe::enabled(int j) const {
     return o.group == groups[group];
 }
 void Globe::updateCamera() {
-    const double a = lon * rad, b = lat * rad;
-    eye = QVector3D(cos(b) * cos(a), cos(b) * sin(a), sin(b));
-    east = QVector3D(-sin(a), cos(a), 0);
-    north = QVector3D::crossProduct(eye, east);
-    emit cameraChanged();
+    syncEarth();
     if (!visibleIndices.empty())
         update();
 }
@@ -249,7 +318,7 @@ void Globe::updateTrack() {
 }
 void Globe::updateFrame() {
     positions[0] = objects[0].at(start + offset);
-    emit sunlightChanged();
+
     // Each Body::at call uses a local SGP4 record. No thread writes the same slot twice.
     auto propagate = [this, utc = start + offset](int j) {
         if (j != 0)
@@ -268,8 +337,10 @@ void Globe::updateFrame() {
         lon = positions[selected].lon();
         lat = positions[selected].lat();
         updateCamera();
-    } else if (!visibleIndices.empty()) {
-        update();
+    } else {
+        syncEarth();
+        if (!visibleIndices.empty())
+            update();
     }
     emit changed();
 }
@@ -280,7 +351,7 @@ void Globe::rebuildFilter() {
     visibleIndices.clear();
     satelliteCount = 0;
     styles.resize(objects.size());
-    const int limit = (layers & 1) ? int(objects.size()) : naturalCount;
+    const int limit = (layers & 33) ? int(objects.size()) : naturalCount;
     for (int j = limit - 1; j >= 0; --j) {
         if (!enabled(j))
             continue;
@@ -311,7 +382,7 @@ void Globe::filter(int g, int mask) {
     updateFrame();
 }
 void Globe::select(int j, bool center) {
-    if (j >= int(objects.size()) || j < -1)
+    if (j >= int(objects.size()) || j < -1 || (j >= 0 && !enabled(j)))
         return;
     selected = j;
     tracking = false;

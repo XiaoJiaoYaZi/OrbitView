@@ -5,3 +5,7 @@
 *.ico binary
 assets/active.csv -text -diff
 vendor/SGP4.* -text -diff
+
+*.dll binary
+*.a binary
+thirdparty/mapnative/** -text -diff

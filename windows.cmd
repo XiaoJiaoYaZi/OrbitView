@@ -11,9 +11,13 @@ if /i "%~1"=="test" exit /b 0
 if /i "%~1"=="package" (
   if not exist dist mkdir dist
   copy /Y build\OrbitView.exe dist\ >nul || exit /b 1
+  copy /Y thirdparty\mapnative\bin\*.dll dist\ >nul || exit /b 1
+  if not exist dist\licenses\mapnative mkdir dist\licenses\mapnative
+  copy /Y thirdparty\mapnative\licenses\* dist\licenses\mapnative\ >nul || exit /b 1
   windeployqt --release --no-translations --qmldir src dist\OrbitView.exe || exit /b 1
   copy /Y vendor\LICENSE dist\SGP4-LICENSE.txt >nul
   copy /Y vendor\MapNative-LICENSE.md dist\ >nul
+  copy /Y Starlink.cmd dist\ >nul || exit /b 1
   copy /Y README.md dist\ >nul
   exit /b 0
 )

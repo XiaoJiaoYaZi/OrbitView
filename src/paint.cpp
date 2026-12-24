@@ -214,19 +214,16 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         return nullptr;
     }
     auto node = old ? static_cast<Overlay *>(old) : new Overlay;
-    QPointF c(w / 2, h / 2);
+    const QMapNativeOrbitalCamera camera(lat, lon, size(), r, actual), space(lat, lon, size(), r, true);
+    const auto east = camera.east(), north = camera.north();
     auto dot = [](QVector3D v, QVector3D u) { return double(QVector3D::dotProduct(v, u)); };
     auto project = [&](Position pos, Kind kind, QPointF &pt) {
         if (!pos.km)
             return false;
-        double radius = kind == Satellite
-                            ? (actual ? pos.km / earth : 1 + .21 * log1p(qMax(0., pos.km - earth) / 650.))
-                            : (kind == Moon  ? 1.33
-                               : kind == Sun ? 1.49
-                                             : 1.38 + .083 * log1p(pos.km / au));
-        double x = dot(pos.direction, east) * radius, y = -dot(pos.direction, north) * radius;
-        pt = c + QPointF(x * r, y * r);
-        return dot(pos.direction, eye) >= 0 || x * x + y * y >= 1;
+        if (kind == Satellite)
+            return camera.project(pos.direction * float(pos.km), qMax(0., pos.km - earth), pt);
+        const double scale = kind == Moon ? 1.33 : kind == Sun ? 1.49 : 1.38 + .083 * log1p(pos.km / au);
+        return space.project(pos.direction * float(earth * scale), 0, pt);
     };
     auto solar = sun();
     node->prepare(window(), selected < 0 ? QString() : objects[selected].name, moon,
@@ -246,7 +243,7 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             prevOk = ok;
         }
     }
-    const int level = group == 0 ? 0 : group == 1 || group == 3 ? 1 : 2;
+    const int level = group == 0 ? 0 : group == 1 ? 1 : 2;
     QPointF mark;
     bool found = false;
     for (int j : visibleIndices) {
@@ -261,9 +258,10 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             found = true;
         }
         if (kind == Satellite) {
-            auto tile = satelliteTile(styles[j], level);
+            const int density = styles[j] == 3 ? 1 : level;
+            auto tile = satelliteTile(styles[j], density);
             // Dense groups only need a few pixels of the transparent tile.
-            if (level && styles[j])
+            if (density && styles[j])
                 tile = tile.adjusted(10, 10, -10, -10);
             node->sprite(tile, pt);
         } else if (kind == Comet) {

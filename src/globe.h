@@ -5,18 +5,21 @@
 #include <QImage>
 #include <QLockFile>
 #include <QNetworkAccessManager>
+#include <QPointer>
 #include <QQuickItem>
 #include <QTimeZone>
 #include <QTimer>
 #include <array>
+#include <mapitem.hpp>
+#include <qmapnativeorbitalcamera.hpp>
+
+bool configureMapNative();
+void registerOrbitTypes();
 
 class Globe : public QQuickItem {
     Q_OBJECT
-    Q_PROPERTY(QVector3D eye MEMBER eye NOTIFY cameraChanged)
-    Q_PROPERTY(QVector3D east MEMBER east NOTIFY cameraChanged)
-    Q_PROPERTY(QVector3D north MEMBER north NOTIFY cameraChanged)
-    Q_PROPERTY(QVector3D sun READ sun NOTIFY sunlightChanged)
-    Q_PROPERTY(double radiusScale READ radiusScale NOTIFY cameraChanged)
+    Q_PROPERTY(MapItem *earthMap READ earthMap WRITE setEarthMap)
+    Q_PROPERTY(int starlinkCount READ starlinkCount NOTIFY catalogChanged)
     Q_PROPERTY(QVariantMap detail READ detail NOTIFY changed)
     Q_PROPERTY(QVariantMap clock READ clock NOTIFY changed)
     Q_PROPERTY(QVariantList catalog READ catalog NOTIFY catalogChanged)
@@ -27,6 +30,11 @@ class Globe : public QQuickItem {
     Q_PROPERTY(int count READ count NOTIFY catalogChanged)
   public:
     Globe();
+    MapItem *earthMap() const { return map; }
+    void setEarthMap(MapItem *item);
+    int starlinkCount() const { return int(starlinks.size()); }
+    Q_INVOKABLE QVariantMap starlinkAt(int index) const;
+    void geometryChange(const QRectF &geometry, const QRectF &old) override;
     QSGNode *updatePaintNode(QSGNode *, UpdatePaintNodeData *) override;
     QVector3D sun() const { return positions[0].direction; }
     double radiusScale() const { return zoom * (actual ? .12 : .302); }
@@ -63,8 +71,6 @@ class Globe : public QQuickItem {
     }
     bool verifyPick();
   signals:
-    void cameraChanged();
-    void sunlightChanged();
     void filtersChanged();
     void changed();
     void catalogChanged();
@@ -94,10 +100,14 @@ class Globe : public QQuickItem {
     std::vector<Hit> hits;
     QRectF labelBox;
     QString message, root, cache, source;
-    QStringList groups = {"精选", "全部", "空间站", "星链", "导航", "气象", "对地观测", "科学", "通信", "其他"};
+    QStringList groups = {"精选", "全部", "空间站", "导航", "气象", "对地观测", "科学", "通信", "其他"};
     QVariantList list, passes;
     QImage moon;
-    QVector3D eye, east, north;
+    QPointer<MapItem> map;
+    bool styleReady = false;
+    QImage lastHeader;
+    std::vector<int> starlinks;
+    void syncEarth();
     std::array<sky::Position, 121> track;
     std::vector<int> visibleIndices;
     std::vector<int> styles;

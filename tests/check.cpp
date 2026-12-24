@@ -53,6 +53,21 @@ class Check : public QObject {
             QVERIFY(std::abs(p.km - ref.km) < (ref.index == 0 ? 15000 : 1500));
         }
     }
+    void projection() {
+        QMapNativeOrbitalCamera real(0, 0, {800, 600}, 200, true), compressed(0, 0, {800, 600}, 200, false);
+        QPointF pixel;
+        QVERIFY(real.project({7000, 0, 0}, 629, pixel));
+        QCOMPARE(pixel, QPointF(400, 300));
+        QVERIFY(!real.project({-7000, 0, 0}, 629, pixel));
+        QVERIFY(real.project({-4000, 7000, 0}, 1691, pixel));
+        QVERIFY(pixel.x() > 600);
+        QVERIFY(compressed.project({0, 42000, 0}, 35629, pixel));
+        QVERIFY(pixel.x() < 800);
+        const auto header = real.frameHeader({1, 0, 0});
+        QCOMPARE(header.size(), QSize(54, 2));
+        QCOMPARE(qAlpha(header.pixel(53, 1)), 0);
+        QVERIFY(QMapNativeOrbitalCamera(0, 0, {}, 0, false).frameHeader({1, 0, 0}).isNull());
+    }
     void controls() {
         qputenv("MAPNATIVE_OFFLINE", "1");
         Globe g;
@@ -62,6 +77,23 @@ class Check : public QObject {
         QCOMPARE(g.passSource(), "内置快照");
         QCOMPARE(g.approaches().first().toMap()["date"].toString(), "2026-12-24 00:21");
         QCOMPARE(g.search("101778").first().toMap()["name"].toString(), "LOXSAT");
+        const int n = g.starlinkCount();
+        QVERIFY(n > 10000);
+        g.filter(1, 1);
+        QCOMPARE(g.filteredCount(), g.count() - n);
+        const auto first = g.starlinkAt(0);
+        QCOMPARE(first["kind"].toInt(), 5);
+        QVERIFY(g.starlinkAt(n).isEmpty());
+        g.filter(2, 32);
+        QCOMPARE(g.filteredCount(), n);
+        g.select(first["idx"].toInt());
+        g.follow();
+        QVERIFY(g.clock()["following"].toBool());
+        g.filter(2, 1);
+        QVERIFY(g.detail().isEmpty());
+        QVERIFY(!g.clock()["following"].toBool());
+        g.filter(1, 63);
+        QCOMPARE(g.filteredCount(), g.count());
         g.select(2);
         QCOMPARE(g.detail()["name"].toString(), "哈雷彗星");
         g.follow();

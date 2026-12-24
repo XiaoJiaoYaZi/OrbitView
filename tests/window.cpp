@@ -23,10 +23,13 @@ class WindowTest : public QObject {
         QTest::qWait(50);
     }
   private slots:
+    void initTestCase() {
+        QVERIFY(configureMapNative());
+        registerOrbitTypes();
+    }
     void panBenchmark() {
         if (!qEnvironmentVariableIsSet("ORBITVIEW_BENCH"))
             QSKIP("Set ORBITVIEW_BENCH to measure frame swaps during a continuous pan");
-        qmlRegisterType<Globe>("Orbit", 1, 0, "Globe");
         QQmlApplicationEngine engine;
         engine.load(QUrl("qrc:/src/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -40,12 +43,14 @@ class WindowTest : public QObject {
         QVERIFY(QTest::qWaitForWindowExposed(win));
         auto g = win->findChild<Globe *>();
         QVERIFY(g);
+        QVERIFY(g->earthMap());
+        QTRY_VERIFY_WITH_TIMEOUT(g->earthMap()->isLoaded() && g->earthMap()->renderedFrames() > 0, 15000);
         qInfo() << win->rendererInterface()->graphicsApi() << win->size() << win->devicePixelRatio();
         const int samples = qMax(30, qEnvironmentVariableIntValue("ORBITVIEW_BENCH"));
         struct Scene {
             int group, mask, zoom;
         };
-        for (Scene scene : {Scene{0, 30, 1}, {0, 30, 3}, {0, 0, 1}, {0, 31, 1}, {1, 31, 1}}) {
+        for (Scene scene : {Scene{0, 30, 1}, {0, 30, 3}, {0, 0, 1}, {0, 31, 1}, {0, 32, 1}, {1, 63, 1}}) {
             g->freeze(1798124400);
             g->filter(scene.group, scene.mask);
             if (scene.mask & 1)
@@ -54,6 +59,7 @@ class WindowTest : public QObject {
             if (qEnvironmentVariableIsSet("ORBITVIEW_PLAY"))
                 g->play(qMax(1, qEnvironmentVariableIntValue("ORBITVIEW_PLAY")));
             QTest::qWait(180);
+            const int startFrames = g->earthMap()->renderedFrames();
             QElapsedTimer clock;
             QEventLoop loop;
             QVector<double> ms;
@@ -77,13 +83,14 @@ class WindowTest : public QObject {
             disconnect(connection);
             QCOMPARE(ms.size(), samples);
             std::sort(ms.begin(), ms.end());
-            qInfo() << "mask" << scene.mask << "satellites" << g->filteredCount() << "zoom" << scene.zoom
-                    << "ms p50/p95" << ms[samples / 2] << ms[samples * 95 / 100] << "fps"
+            const int frames = g->earthMap()->renderedFrames() - startFrames;
+            QVERIFY(frames > samples * 0.8);
+            qInfo() << "mapFrames" << frames << "mask" << scene.mask << "satellites" << g->filteredCount()
+                    << "zoom" << scene.zoom << "ms p50/p95" << ms[samples / 2] << ms[samples * 95 / 100] << "fps"
                     << samples * 1000. / std::accumulate(ms.begin(), ms.end(), 0.);
         }
     }
     void interactions() {
-        qmlRegisterType<Globe>("Orbit", 1, 0, "Globe");
         QQmlApplicationEngine engine;
         engine.load(QUrl("qrc:/src/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -91,6 +98,8 @@ class WindowTest : public QObject {
         QVERIFY(QTest::qWaitForWindowExposed(win));
         auto g = win->findChild<Globe *>();
         QVERIFY(g);
+        QVERIFY(g->earthMap());
+        QTRY_VERIFY_WITH_TIMEOUT(g->earthMap()->isLoaded() && g->earthMap()->renderedFrames() > 0, 15000);
         g->freeze(1798124400);
         QTest::qWait(200);
         // A moving shader must still repaint when there is no overlay node.
@@ -122,6 +131,37 @@ class WindowTest : public QObject {
             click("toggle" + QString::number(k));
         QCOMPARE(win->property("mask").toInt(), 31);
         QVERIFY(g->filteredCount() > 0);
+        const int basic = g->filteredCount();
+        QVERIFY(g->starlinkCount() > 10000);
+        click("layer5", .3);
+        QCOMPARE(g->detail()["kind"].toInt(), 5);
+        QCOMPARE(g->filteredCount(), basic + g->starlinkCount());
+        QCOMPARE(find(win->contentItem(), "objects")->property("count").toInt(), g->starlinkCount());
+        click("link1");
+        QCOMPARE(g->detail()["code"], g->starlinkAt(1)["code"]);
+        click("toggle5");
+        QCOMPARE(g->filteredCount(), basic);
+        QVERIFY(g->detail().isEmpty());
+        click("soloStarlink");
+        QCOMPARE(win->property("mask").toInt(), 32);
+        QCOMPARE(g->filteredCount(), g->starlinkCount());
+        click("link0");
+        QTest::qWait(220);
+        QVERIFY(win->grabWindow().save("starlink.png"));
+        click("soloStarlink");
+        QCOMPARE(g->filteredCount(), basic);
+        QCOMPARE(win->property("mask").toInt(), 31);
+        click("search");
+        for (auto key : {Qt::Key_4, Qt::Key_4, Qt::Key_7, Qt::Key_1, Qt::Key_4, Qt::Key_Return})
+            QTest::keyClick(win, key);
+        QTRY_COMPARE(g->detail()["code"].toString(), QString("44714"));
+        QCOMPARE(win->property("category").toInt(), 0);
+        QCOMPARE(win->property("mask").toInt(), 63);
+        click("allLayers");
+        QCOMPARE(g->filteredCount(), 0);
+        click("allLayers");
+        click("toggle5");
+        QCOMPARE(g->filteredCount(), basic);
         for (int k = 1; k <= 4; k++) {
             click("layer" + QString::number(k), .3);
             QCOMPARE(g->detail()["kind"].toInt(), k);
@@ -149,6 +189,8 @@ class WindowTest : public QObject {
         QTest::keyClick(win, Qt::Key_Home);
         QTest::keyClick(win, Qt::Key_Down);
         QTest::keyClick(win, Qt::Key_Return);
+        QTRY_COMPARE(g->filteredCount(), g->count() - g->starlinkCount());
+        click("toggle5");
         QTRY_COMPARE(g->filteredCount(), g->count());
         click("flybys");
         QVERIFY(win->property("flybys").toBool());
@@ -163,7 +205,7 @@ class WindowTest : public QObject {
         }
         g->filter(0, 0);
         QVERIFY(!win->grabWindow().isNull());
-        g->filter(1, 31);
+        g->filter(1, 63);
         g->select(2);
         QVERIFY(!win->grabWindow().isNull());
         QVERIFY(g->verifyPick());
