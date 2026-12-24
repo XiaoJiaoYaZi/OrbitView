@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QVector3D>
+#include <array>
 #include <vector>
 
 namespace sky {
@@ -21,6 +22,12 @@ struct Body {
     elsetrec sat{};
     Position at(double utc) const;
 };
+// Rotate all samples into the same equatorial frame before projecting an arc.
+double siderealAngle(double utc);
+QVector3D rotateZ(QVector3D v, double angle);
+constexpr int arcDays = 60, stepsPerDay = 2, halfArc = arcDays * stepsPerDay;
+using Arc = std::array<Position, 2 * halfArc + 1>;
+Arc equatorialArc(const Body &body, double utc);
 struct Fleet {
     std::vector<Body> rows;
     double median = 0;

@@ -105,20 +105,77 @@ class WindowTest : public QObject {
         QTest::qWait(200);
         const double shortEdge = std::min(g->width(), g->height());
         QVERIFY(g->overview());
-        // Measure the hit centres from the actual submitted scene, including after rotation.
-        for (int index = 0; index < g->catalog().size(); ++index) {
-            g->select(index, false);
-            const double expectedMin = index == 1 ? .16 : .30;
-            QVERIFY(g->selectedRadius() >= expectedMin * shortEdge);
-            QVERIFY(g->selectedRadius() < .45 * shortEdge);
+        QVERIFY(g->trails());
+        const auto mapArea = g->mapRectToScene(g->boundingRect()).toRect();
+        auto skyPatch = [&] {
+            const auto dpr = win->devicePixelRatio();
+            return win->grabWindow().copy(QRect((mapArea.topLeft() + QPoint(50, 120)) * dpr,
+                                                QSize(mapArea.width() - 130, mapArea.height() - 210) * dpr));
+        };
+        if (qEnvironmentVariableIsSet("ORBITVIEW_CAPTURE_PAN")) {
+            g->select(-1);
+            QVERIFY(QDir().mkpath("turn"));
+            QTest::mouseMove(win, mapArea.center());
+            for (int i = 0; i < 120; ++i) {
+                if (i)
+                    g->pan(3. / .26, 0);
+                QTest::qWait(24);
+                const auto dpr = win->devicePixelRatio();
+                const auto image = win->grabWindow().copy(QRect(mapArea.topLeft() * dpr, mapArea.size() * dpr));
+                QVERIFY(image.save(QString("turn/%1.png").arg(i, 3, 10, QChar('0'))));
+            }
+            return;
         }
+        const auto paths = skyPatch();
+        click("trails");
+        QVERIFY(!g->trails());
+        QVERIFY(paths != skyPatch());
+        click("trails");
+        QVERIFY(g->trails());
+        QTest::mouseMove(win, mapArea.center());
+        QTRY_VERIFY(paths == skyPatch());
+        // Side-on framing preserves the full compressed distance. Panning toward the
+        // body must shorten it, and the Earth must hide it on the opposite side.
+        const auto catalog = sky::bodies();
+        for (int index = 0; index < int(catalog.size()); ++index) {
+            const auto p = catalog[index].at(1798124400);
+            g->select(index);
+            QVERIFY(!win->grabWindow().isNull());
+            QVERIFY(std::abs(g->selectedRadius() - g->distanceScale(p.km) * shortEdge) < .1);
+        }
+        for (int index : {0, 1}) {
+            g->select(index);
+            const auto p = catalog[index].at(1798124400);
+            QTest::qWait(70);
+            const auto frame = win->grabWindow();
+            QVERIFY(frame.save(index == 0 ? "sun.png" : "moon.png"));
+            const auto pos =
+                g->mapToScene(g->boundingRect().center() +
+                              QPointF(cos(p.lat() * sky::rad), -sin(p.lat() * sky::rad)) * g->selectedRadius());
+            const auto dpr = win->devicePixelRatio();
+            auto luminance = [&](int dx) { return qGray(frame.pixel(((pos + QPointF(dx, 0)) * dpr).toPoint())); };
+            if (index == 1)
+                QVERIFY(luminance(-9) > luminance(9) + 40);
+            else
+                QVERIFY(luminance(0) > luminance(21) + 10);
+            g->pan(-90 / .26, p.lat() / .26);
+            QTRY_VERIFY(g->selectedRadius() >= 0 && g->selectedRadius() < .1);
+            g->pan(180 / .26, -2 * p.lat() / .26);
+            QTRY_VERIFY(g->selectedRadius() < 0);
+        }
+        g->select(1);
+        g->pan(105, 95);
+        g->magnify(1.6);
+        QTest::qWait(120);
+        QVERIFY(win->grabWindow().save("moon-turned.png"));
+        g->reset();
         g->select(-1);
         click("closeup");
         QVERIFY(!g->overview());
         QCOMPARE(g->radiusScale(), .302);
         click("overview");
         QVERIFY(g->overview());
-        // A moving shader must still repaint when there is no overlay node.
+        // With the target layers off, both the Earth and the background must repaint.
         click("toggle0");
         QCOMPARE(g->filteredCount(), 0);
         QVERIFY(g->detail().isEmpty());
@@ -132,17 +189,25 @@ class WindowTest : public QObject {
             return image.copy(point.x() - 60, point.y() - 60, 120, 120);
         };
         const auto before = patch();
+        auto starPatch = [&] {
+            const auto dpr = win->devicePixelRatio();
+            return win->grabWindow().copy(
+                QRect((mapArea.topLeft() + QPoint(40, 200)) * dpr, QSize(150, 150) * dpr));
+        };
+        const auto stars = starPatch();
         QSignalSpy changed(g, &Globe::changed);
         QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, center);
         QTest::mouseMove(win, center + QPoint(180, 20), 20);
         QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, center + QPoint(180, 20));
         QTRY_VERIFY(patch() != before);
+        QVERIFY(stars != starPatch());
         const auto turned = patch();
         g->magnify(3);
         QTRY_VERIFY(patch() != turned);
         QCOMPARE(changed.count(), 0);
         g->reset();
         QTRY_VERIFY(patch() == before);
+        QTRY_VERIFY(starPatch() == stars);
         for (int k = 0; k <= 4; ++k)
             click("toggle" + QString::number(k));
         QCOMPARE(win->property("mask").toInt(), 31);
@@ -207,7 +272,8 @@ class WindowTest : public QObject {
         QVERIFY(g->selectedRadius() > .41 * shortEdge);
         g->pan(160, 30);
         QVERIFY(!win->grabWindow().isNull());
-        QVERIFY(g->selectedRadius() > .41 * shortEdge);
+        // A 41.6 degree longitude turn plus 7.8 degrees latitude shortens the projection.
+        QVERIFY(g->selectedRadius() > .30 * shortEdge && g->selectedRadius() < .36 * shortEdge);
         click("search");
         for (auto key : {Qt::Key_1, Qt::Key_0, Qt::Key_1, Qt::Key_7, Qt::Key_7, Qt::Key_8, Qt::Key_Return})
             QTest::keyClick(win, key);

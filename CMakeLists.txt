@@ -2,10 +2,10 @@ cmake_minimum_required(VERSION 3.24)
 project(OrbitView VERSION 1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_AUTOMOC ON)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2 Network Concurrent)
+find_package(Qt6 6.10 REQUIRED COMPONENTS Quick QuickControls2 Network Concurrent)
 set(sdk "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/mapnative")
 find_package(MapNativeQuick CONFIG REQUIRED PATHS "${sdk}/cmake" NO_DEFAULT_PATH)
-add_library(orbit STATIC src/sky.cpp src/globe.cpp src/paint.cpp vendor/SGP4.cpp)
+add_library(orbit STATIC src/sky.cpp src/space.cpp src/globe.cpp src/paint.cpp vendor/SGP4.cpp)
 add_custom_target(orbit-runtime
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MapNativeQuick_RUNTIME_FILES} "${CMAKE_CURRENT_BINARY_DIR}"
   VERBATIM)

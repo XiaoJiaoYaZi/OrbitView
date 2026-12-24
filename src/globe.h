@@ -18,6 +18,7 @@ void registerOrbitTypes();
 
 class Globe : public QQuickItem {
     Q_OBJECT
+    Q_PROPERTY(bool trails READ trails WRITE setTrails NOTIFY trailsChanged)
     Q_PROPERTY(double viewZoom READ viewZoom NOTIFY viewZoomChanged)
     Q_PROPERTY(bool overview READ overview NOTIFY viewZoomChanged)
     Q_PROPERTY(MapItem *earthMap READ earthMap WRITE setEarthMap)
@@ -39,6 +40,14 @@ class Globe : public QQuickItem {
     void geometryChange(const QRectF &geometry, const QRectF &old) override;
     QSGNode *updatePaintNode(QSGNode *, UpdatePaintNodeData *) override;
     QVector3D sun() const { return positions[0].direction; }
+    bool trails() const { return showTrails; }
+    void setTrails(bool on) {
+        if (on == showTrails)
+            return;
+        showTrails = on;
+        emit trailsChanged();
+        update();
+    }
     double viewZoom() const { return zoom; }
     bool overview() const { return zoom < 2.0; }
     double radiusScale() const { return zoom / closeZoom * (actual ? .12 : .302); }
@@ -77,6 +86,7 @@ class Globe : public QQuickItem {
     }
     bool verifyPick();
   signals:
+    void trailsChanged();
     void viewZoomChanged();
     void filtersChanged();
     void changed();
@@ -98,6 +108,7 @@ class Globe : public QQuickItem {
     void setZoom(double value);
     void updateCamera();
     void updateTrack();
+    bool showTrails = true;
     void rebuildFilter();
     QVariantMap row(int i) const;
     bool enabled(int i) const;
@@ -106,6 +117,7 @@ class Globe : public QQuickItem {
     struct Hit {
         QPointF center;
         int index;
+        double radius = 12;
     };
     std::vector<Hit> hits;
     QRectF labelBox;

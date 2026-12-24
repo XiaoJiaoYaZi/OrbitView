@@ -307,11 +307,10 @@ bool Globe::enabled(int j) const {
 }
 void Globe::updateCamera() {
     syncEarth();
-    if (!visibleIndices.empty())
-        update();
+    update(); // The sky rotates even when every target is hidden.
 }
 void Globe::updateTrack() {
-    if (selected < 0)
+    if (selected < naturalCount)
         return;
     track[0] = positions[selected];
     for (int i = 1; i < int(track.size()); ++i)
@@ -417,8 +416,8 @@ void Globe::frameView(bool wide) {
 void Globe::reset() {
     setZoom(layers && !(layers & 30) ? closeZoom : 1.);
     tracking = false;
-    lon = std::remainder(positions[0].lon() + 65, 360.);
-    lat = 19;
+    lon = std::remainder(positions[0].lon() + 74, 360.);
+    lat = 59;
     emit changed();
     updateCamera();
 }
@@ -452,10 +451,10 @@ void Globe::pick(double x, double y) {
             select(index, false);
             return;
         }
-    double best = 12;
+    double best = 1;
     int id = -1;
     for (auto &hit : hits) {
-        double d = QLineF(hit.center, {x, y}).length();
+        double d = QLineF(hit.center, {x, y}).length() / hit.radius;
         if (d < best) {
             id = hit.index;
             best = d;
@@ -534,7 +533,7 @@ QVariantMap Globe::detail() const {
         left = "距地心";
         lv = p.km > 1e6 ? num(p.km / au, 4) + " AU" : num(p.km) + " km";
         if (b.kind == Moon) {
-            right = "月面照明";
+            right = "地球所见亮面";
             rv = num(50 * (1 - QVector3D::dotProduct(p.direction, positions[0].direction)), 1) + "%";
         } else if (b.kind == Sun) {
             right = "直射纬度";

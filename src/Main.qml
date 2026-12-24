@@ -598,47 +598,6 @@ ApplicationWindow {
                 ]
             })
         }
-        Item {
-            anchors.fill: globe
-            clip: true
-            visible: (win.mask & 30) !== 0 && globe.overview
-            opacity: Math.min(1, Math.max(0, (2 - globe.viewZoom) * 2))
-            Repeater {
-                model: [
-                    {
-                        km: 384400,
-                        title: "地月平均距离  ·  38.44 万公里"
-                    },
-                    {
-                        km: 10000000,
-                        title: "1,000 万公里"
-                    },
-                    {
-                        km: 149597870.7,
-                        title: "1 AU  ·  约 1.5 亿公里"
-                    }
-                ]
-                delegate: Rectangle {
-                    required property var modelData
-                    anchors.centerIn: parent
-                    width: 2 * Math.min(parent.width, parent.height) * globe.viewZoom * globe.distanceScale(modelData.km)
-                    height: width
-                    radius: width / 2
-                    color: "transparent"
-                    border.color: "#544b6280"
-                    antialiasing: true
-                    Caption {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.top: parent.bottom
-                        anchors.topMargin: 4
-                        text: modelData.title
-                        color: "#7790ac"
-                        font.pixelSize: 11
-                        visible: parent.height / 2 + 62 < globe.height / 2
-                    }
-                }
-            }
-        }
         Globe {
             id: globe
             earthMap: baseMap
@@ -796,6 +755,13 @@ ApplicationWindow {
             anchors.rightMargin: 24
             spacing: 6
             ToolKey {
+                objectName: "trails"
+                text: "小天体轨迹"
+                active: globe.trails
+                hint: "彗星和小行星前后各 60 天的推算轨迹"
+                onClicked: globe.trails = !globe.trails
+            }
+            ToolKey {
                 objectName: "overview"
                 text: "天体总览"
                 active: globe.overview
@@ -850,7 +816,36 @@ ApplicationWindow {
             anchors.leftMargin: 24
             anchors.bottom: globe.bottom
             anchors.bottomMargin: 14
-            text: (actual ? "卫星真实高度" : "卫星压缩高度") + (globe.overview ? "   ·   天体距离压缩示意" : ((mask & 30) ? "   ·   缩小可见远处天体" : "")) + (info.idx !== undefined ? "   ·   轨迹  +60 min" : "")
+            text: (actual ? "卫星真实高度" : "卫星压缩高度") + ((mask & 30) ? "   ·   天体距离压缩示意" : "") + ((info.kind === 0 || info.kind === 5) ? "   ·   卫星轨迹  +60 min" : "")
+        }
+        Row {
+            anchors.left: parent.left
+            anchors.leftMargin: 24
+            anchors.bottom: globe.bottom
+            anchors.bottomMargin: 39
+            spacing: 9
+            visible: globe.trails && (mask & 24) !== 0
+            Caption {
+                text: "小天体推算"
+                color: "#bed1e2"
+            }
+            Caption {
+                text: "┄┄  过去 60 天"
+                color: "#95acc6"
+            }
+            Caption {
+                text: "━━  未来 60 天"
+                color: "#bed1e2"
+            }
+        }
+        Caption {
+            visible: scene.width > 800 && globe.overview && (mask & 30) !== 0
+            anchors.right: parent.right
+            anchors.rightMargin: 24
+            anchors.bottom: globe.bottom
+            anchors.bottomMargin: 39
+            text: "参考圈    38.44 万公里   /   1,000 万公里   /   1 AU"
+            color: "#8198b1"
         }
         Caption {
             visible: scene.width > 800

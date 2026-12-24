@@ -92,10 +92,27 @@ std::vector<Body> bodies() {
     }
     return out;
 }
+double siderealAngle(double utc) {
+    return std::remainder(280.460625 + 360.985647364 * (utc / 86400. - 10957.5), 360.) * rad;
+}
+QVector3D rotateZ(QVector3D v, double angle) {
+    const double c = cos(angle), s = sin(angle);
+    return {float(c * v.x() - s * v.y()), float(s * v.x() + c * v.y()), v.z()};
+}
+Arc equatorialArc(const Body &body, double utc) {
+    Arc arc;
+    for (int i = -halfArc; i <= halfArc; ++i) {
+        const double t = utc + i * (86400. / stepsPerDay);
+        auto &sample = arc[i + halfArc];
+        sample = body.at(t);
+        sample.direction = rotateZ(sample.direction, siderealAngle(t));
+    }
+    return arc;
+}
 // MapNative weather_astro and solar_direction series in conventional ECEF axes.
 Position Body::at(double utc) const {
     const double d = utc / 86400. - 10957.5;
-    const double theta = (280.460625 + 360.985647364 * d) * rad;
+    const double theta = siderealAngle(utc);
     auto fixed = [](double x, double y, double z, double t, double km, double speed, double solar) {
         QVector3D axis(x * cos(t) + y * sin(t), y * cos(t) - x * sin(t), z);
         return Position{axis.normalized(), km, speed, solar};

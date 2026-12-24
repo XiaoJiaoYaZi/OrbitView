@@ -68,6 +68,27 @@ class Check : public QObject {
         QCOMPARE(qAlpha(header.pixel(53, 1)), 0);
         QVERIFY(QMapNativeOrbitalCamera(0, 0, {}, 0, false).frameHeader({1, 0, 0}).isNull());
     }
+    void smallBodyArcs() {
+        const double epoch = 1798124400;
+        int checked = 0;
+        for (const auto &body : bodies()) {
+            if (body.kind != Comet && body.kind != Asteroid)
+                continue;
+            const auto arc = equatorialArc(body, epoch);
+            for (int i : {-halfArc, 0, halfArc}) {
+                const auto utc = epoch + i * 86400. / stepsPerDay;
+                const auto &sample = arc[halfArc + i];
+                const auto actual = body.at(utc);
+                QCOMPARE(sample.km, actual.km);
+                QVERIFY((rotateZ(sample.direction, -siderealAngle(utc)) - actual.direction).length() < 1.e-5f);
+            }
+            // Half-day samples in rotating Earth coordinates would point in opposite directions.
+            for (size_t i = 1; i < arc.size(); ++i)
+                QVERIFY(QVector3D::dotProduct(arc[i].direction, arc[i - 1].direction) > .95f);
+            ++checked;
+        }
+        QCOMPARE(checked, 12);
+    }
     void distances() {
         Globe g;
         g.freeze(1798124400);
