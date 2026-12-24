@@ -145,16 +145,33 @@ Position Body::at(double utc) const {
         y = km / au * cos(b) * sin(l);
         z = km / au * sin(b);
     } else if (kind == Asteroid || kind == Comet) {
-        // Elliptic osculating orbit, J2000 ecliptic, mean precession in longitude.
-        double M = std::remainder(.01720209895 * (d + 2451545. + 69.184 / 86400. - tp) / pow(a, 1.5), 360 * rad);
-        double E = e < .8 ? M : copysign(180 * rad, M);
-        for (int j = 0; j < 25; j++) {
-            double delta = (E - e * sin(E) - M) / (1 - e * cos(E));
-            E -= delta;
-            if (std::abs(delta) < 1e-12)
-                break;
+        // Osculating conic in the J2000 ecliptic. Hyperbolic mean anomaly never wraps.
+        const double elapsed = d + 2451545. + 69.184 / 86400. - tp;
+        const double mean = .01720209895 * elapsed / pow(std::abs(a), 1.5);
+        double u, v;
+        if (e > 1) {
+            // From sinh(H) >= H + H^3/6 for H >= 0, start outside the root.
+            double H = std::cbrt(6 * mean / e);
+            for (int j = 0; j < 25; ++j) {
+                const double delta = (e * sinh(H) - H - mean) / (e * cosh(H) - 1);
+                H -= delta;
+                if (std::abs(delta) < 1e-12)
+                    break;
+            }
+            u = -a * (e - cosh(H));
+            v = -a * sqrt(e * e - 1) * sinh(H);
+        } else {
+            const double M = std::remainder(mean, 360 * rad);
+            double E = e < .8 ? M : copysign(180 * rad, M);
+            for (int j = 0; j < 25; j++) {
+                double delta = (E - e * sin(E) - M) / (1 - e * cos(E));
+                E -= delta;
+                if (std::abs(delta) < 1e-12)
+                    break;
+            }
+            u = a * (cos(E) - e);
+            v = a * sqrt(1 - e * e) * sin(E);
         }
-        double u = a * (cos(E) - e), v = a * sqrt(1 - e * e) * sin(E);
         solar = std::hypot(u, v);
         double A = u * cos(w) - v * sin(w), B = u * sin(w) + v * cos(w);
         double N = node + rad * .01397 * d / 365.25;

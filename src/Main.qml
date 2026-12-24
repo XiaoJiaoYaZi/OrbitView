@@ -325,7 +325,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                             }
                             Caption {
-                                text: [(globe.count - globe.starlinkCount).toLocaleString(Qt.locale("en_US"), "f", 0), "1", "1", "6", "6", globe.starlinkCount.toLocaleString(Qt.locale("en_US"), "f", 0)][layer.index]
+                                text: [(globe.count - globe.starlinkCount).toLocaleString(Qt.locale("en_US"), "f", 0), "1", "1", shortcuts.filter(o => o.kind === 3).length, shortcuts.filter(o => o.kind === 4).length, globe.starlinkCount.toLocaleString(Qt.locale("en_US"), "f", 0)][layer.index]
                                 font.family: "Consolas"
                                 font.pixelSize: 13
                             }
@@ -758,8 +758,15 @@ ApplicationWindow {
                 objectName: "trails"
                 text: "小天体轨迹"
                 active: globe.trails
-                hint: "彗星和小行星前后各 60 天的推算轨迹"
+                hint: "显示或隐藏彗星和小行星的推算轨迹"
                 onClicked: globe.trails = !globe.trails
+            }
+            ToolKey {
+                objectName: "trailDays"
+                visible: globe.trails && (mask & 24) !== 0
+                text: "±" + globe.trailDays + " 天"
+                hint: "切换轨迹时长，前后各 60、180 或 365 天"
+                onClicked: globe.trailDays = globe.trailDays === 180 ? 365 : globe.trailDays === 365 ? 60 : 180
             }
             ToolKey {
                 objectName: "overview"
@@ -830,11 +837,11 @@ ApplicationWindow {
                 color: "#bed1e2"
             }
             Caption {
-                text: "┄┄  过去 60 天"
+                text: "┄┄  过去 " + globe.trailDays + " 天"
                 color: "#95acc6"
             }
             Caption {
-                text: "━━  未来 60 天"
+                text: "━━  未来 " + globe.trailDays + " 天"
                 color: "#bed1e2"
             }
         }

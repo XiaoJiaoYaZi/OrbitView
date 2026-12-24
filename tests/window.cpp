@@ -46,6 +46,9 @@ class WindowTest : public QObject {
         QVERIFY(g->earthMap());
         QTRY_VERIFY_WITH_TIMEOUT(g->earthMap()->isLoaded() && g->earthMap()->renderedFrames() > 0, 15000);
         qInfo() << win->rendererInterface()->graphicsApi() << win->size() << win->devicePixelRatio();
+        if (qEnvironmentVariableIsSet("ORBITVIEW_TRAIL_DAYS"))
+            g->setTrailDays(qEnvironmentVariableIntValue("ORBITVIEW_TRAIL_DAYS"));
+        qInfo() << "trail days each side" << g->trailDays();
         const int samples = qMax(30, qEnvironmentVariableIntValue("ORBITVIEW_BENCH"));
         struct Scene {
             int group, mask, zoom;
@@ -127,6 +130,15 @@ class WindowTest : public QObject {
             return;
         }
         const auto paths = skyPatch();
+        QCOMPARE(g->trailDays(), 180);
+        for (int days : {365, 60, 180}) {
+            click("trailDays");
+            QCOMPARE(g->trailDays(), days);
+            if (days == 365)
+                QVERIFY(win->grabWindow().save("year.png"));
+            QTest::mouseMove(win, mapArea.center());
+            QTRY_COMPARE(paths == skyPatch(), days == 180);
+        }
         click("trails");
         QVERIFY(!g->trails());
         QVERIFY(paths != skyPatch());
@@ -137,9 +149,16 @@ class WindowTest : public QObject {
         // Side-on framing preserves the full compressed distance. Panning toward the
         // body must shorten it, and the Earth must hide it on the opposite side.
         const auto catalog = sky::bodies();
+        for (auto kind : {sky::Comet, sky::Asteroid})
+            QCOMPARE(std::count_if(catalog.begin(), catalog.end(), [&](const auto &b) { return b.kind == kind; }),
+                     24);
         for (int index = 0; index < int(catalog.size()); ++index) {
             const auto p = catalog[index].at(1798124400);
             g->select(index);
+            if (catalog[index].id == "C/2026 A2") {
+                QTest::qWait(100);
+                QVERIFY(win->grabWindow().save("long-comet.png"));
+            }
             QVERIFY(!win->grabWindow().isNull());
             QVERIFY(std::abs(g->selectedRadius() - g->distanceScale(p.km) * shortEdge) < .1);
         }
@@ -250,6 +269,8 @@ class WindowTest : public QObject {
         for (int k = 1; k <= 4; k++) {
             click("layer" + QString::number(k), .3);
             QCOMPARE(g->detail()["kind"].toInt(), k);
+            if (k >= 3)
+                QTRY_COMPARE(find(win->contentItem(), "objects")->property("count").toInt(), 24);
             QVERIFY(g->overview());
             QTRY_VERIFY(g->selectedRadius() > shortEdge * (k == 2 ? .16 : .30));
             QVERIFY(g->verifyPick());

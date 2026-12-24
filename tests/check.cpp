@@ -20,7 +20,7 @@ class Check : public QObject {
     }
     void natural() {
         auto all = bodies();
-        QCOMPARE(all.size(), size_t(14));
+        QCOMPARE(all.size(), size_t(50));
         for (auto &o : all) {
             auto p = o.at(1798124400);
             QVERIFY(std::abs(p.direction.length() - 1) < 1e-5);
@@ -68,6 +68,22 @@ class Check : public QObject {
         QCOMPARE(qAlpha(header.pixel(53, 1)), 0);
         QVERIFY(QMapNativeOrbitalCamera(0, 0, {}, 0, false).frameHeader({1, 0, 0}).isNull());
     }
+    void hyperbolicComets() {
+        int count = 0;
+        for (const auto &body : bodies()) {
+            if (body.e <= 1)
+                continue;
+            ++count;
+            QVERIFY(body.a < 0);
+            const double perihelion = (body.tp - 2440587.5) * 86400. - 69.184;
+            const double q = body.a * (1 - body.e);
+            QVERIFY(std::abs(body.at(perihelion).solarAu - q) < 1e-8);
+            const double before = body.at(perihelion - 180 * 86400.).solarAu;
+            const double after = body.at(perihelion + 180 * 86400.).solarAu;
+            QVERIFY(before > q && std::abs(before - after) < 1e-8);
+        }
+        QCOMPARE(count, 5);
+    }
     void smallBodyArcs() {
         const double epoch = 1798124400;
         int checked = 0;
@@ -82,12 +98,16 @@ class Check : public QObject {
                 QCOMPARE(sample.km, actual.km);
                 QVERIFY((rotateZ(sample.direction, -siderealAngle(utc)) - actual.direction).length() < 1.e-5f);
             }
+            for (const auto &s : arc) {
+                QVERIFY(std::isfinite(s.km) && s.km > 0 && s.solarAu > 0);
+                QVERIFY(std::abs(s.direction.length() - 1) < 1e-5);
+            }
             // Half-day samples in rotating Earth coordinates would point in opposite directions.
             for (size_t i = 1; i < arc.size(); ++i)
                 QVERIFY(QVector3D::dotProduct(arc[i].direction, arc[i - 1].direction) > .95f);
             ++checked;
         }
-        QCOMPARE(checked, 12);
+        QCOMPARE(checked, 48);
     }
     void distances() {
         Globe g;
@@ -112,7 +132,7 @@ class Check : public QObject {
         qputenv("MAPNATIVE_OFFLINE", "1");
         Globe g;
         g.freeze(1798124400);
-        QCOMPARE(g.catalog().size(), 14);
+        QCOMPARE(g.catalog().size(), 50);
         QCOMPARE(g.approaches().size(), 22);
         QCOMPARE(g.passSource(), "内置快照");
         QCOMPARE(g.approaches().first().toMap()["date"].toString(), "2026-12-24 00:21");

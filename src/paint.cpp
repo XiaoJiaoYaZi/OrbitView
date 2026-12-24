@@ -4,6 +4,7 @@
 #include <QQuickWindow>
 #include <QSGGeometryNode>
 #include <QSGTextureMaterial>
+#include <QtConcurrentMap>
 #include <limits>
 using namespace sky;
 namespace {
@@ -44,7 +45,7 @@ QRectF paintLabel(QPainter &p, QPointF pt, QString name, double w, double h, dou
 }
 
 // Atlas coordinates are logical pixels. All overlays, including the track, share one texture.
-constexpr int atlasW = 768, atlasH = 256;
+constexpr int atlasW = 768, atlasH = 550;
 const QRectF sunTile(0, 0, 160, 160), moonTile(160, 0, 56, 56), cometTile(218, 0, 48, 24),
     rockTile(218, 26, 24, 24);
 const QRectF pathTile(300, 8, 120, 4);
@@ -85,11 +86,11 @@ class Overlay : public QSGNode {
     std::vector<std::pair<int, space::Sphere *>> breaks;
     std::vector<std::unique_ptr<Batch>> batches;
     std::vector<QSGNode *> order;
-    struct CachedArc {
-        double epoch = -std::numeric_limits<double>::infinity();
-        Arc samples;
-    };
-    std::vector<CachedArc> arcs;
+    // The timeline spans just one hour. Reuse the fixed half-day samples throughout
+    // it, connecting each side to the freshly propagated current position.
+    using ScaledArc = std::array<QVector3D, 2 * halfArc + 1>;
+    std::vector<ScaledArc> arcs;
+    double arcStart = -std::numeric_limits<double>::infinity();
 
     QVector<QSGGeometry::TexturedPoint2D> vertices;
 
@@ -97,16 +98,22 @@ class Overlay : public QSGNode {
     QRectF label;
     std::vector<QRectF> names;
     ~Overlay() override { removeAllChildNodes(); }
-    const Arc &arc(int i, const Body &body, double utc) {
-        if (int(arcs.size()) <= i)
-            arcs.resize(i + 1);
-        auto &cache = arcs[i];
-        if (std::abs(cache.epoch - utc) > 300) {
-            cache.samples = equatorialArc(body, utc);
-            cache.epoch = utc;
-        }
-        return cache.samples;
+    void prepareArcs(const Globe &globe, const std::vector<Body> &objects, int count, double start) {
+        if (arcStart == start && int(arcs.size()) == count)
+            return;
+        arcs.resize(count);
+        std::vector<int> indices;
+        for (int i = 0; i < count; ++i)
+            if (objects[i].kind == Comet || objects[i].kind == Asteroid)
+                indices.push_back(i);
+        QtConcurrent::blockingMap(indices, [&](int i) {
+            const auto arc = equatorialArc(objects[i], start);
+            std::transform(arc.begin(), arc.end(), arcs[i].begin(),
+                           [&](const Position &s) { return s.direction * float(globe.distanceScale(s.km)); });
+        });
+        arcStart = start;
     }
+    const ScaledArc &arc(int i) const { return arcs[i]; }
     void prepare(QQuickWindow *window, const QString &name, const std::vector<Body> &objects, int count) {
         vertices.clear();
         breaks.clear();
@@ -135,8 +142,8 @@ class Overlay : public QSGNode {
             const double size = .52 + i * .165;
             p.drawEllipse(c, size, size);
         }
-        const QColor lines[] = {{71, 208, 191, 170},
-                                {242, 158, 91, 141},
+        const QColor lines[] = {{71, 208, 191, 109},
+                                {242, 158, 91, 78},
                                 {104, 247, 226, 243},
                                 {255, 188, 119, 240},
                                 {98, 147, 194, 62}};
@@ -151,19 +158,19 @@ class Overlay : public QSGNode {
         }
         pt = cometTile.topLeft() + QPointF(12, 12);
         QLinearGradient tail(pt, pt + QPointF(32, 0));
-        tail.setColorAt(0, QColor(97, 255, 209, 222));
+        tail.setColorAt(0, QColor(97, 255, 209, 185));
         tail.setColorAt(1, QColor(65, 217, 214, 0));
         p.setBrush(tail);
         p.drawPolygon(
-            QPolygonF{pt - QPointF(0, 2), pt + QPointF(0, 2), pt + QPointF(32, 5), pt + QPointF(32, -5)});
+            QPolygonF{pt - QPointF(0, 2), pt + QPointF(0, 2), pt + QPointF(32, 2.6), pt + QPointF(32, -2.6)});
         glow(p, pt, 10, QColor(58, 255, 202, 200));
         p.setBrush(QColor("#bdffed"));
         p.drawEllipse(pt, 3., 3.);
         pt = rockTile.center();
         glow(p, pt, 11, QColor(243, 145, 82, 120));
         p.setBrush(QColor("#f6a56b"));
-        p.drawPolygon(QPolygonF{pt + QPointF(-4, 1), pt + QPointF(-2, -4), pt + QPointF(3, -3), pt + QPointF(4, 2),
-                                pt + QPointF(0, 4)});
+        p.drawPolygon(QPolygonF{pt + QPointF(-3, 1), pt + QPointF(-1.5, -3), pt + QPointF(2, -2),
+                                pt + QPointF(3, 1.5), pt + QPointF(0, 3)});
         const QColor colors[] = {Qt::white, QColor("#60dafa"), QColor("#a999ff"), QColor(101, 181, 255, 152),
                                  QColor(118, 240, 213, 204)};
         const double sizes[] = {1.85, .95, 1.55};
@@ -189,16 +196,13 @@ class Overlay : public QSGNode {
         }
         if (!name.isEmpty())
             label = paintLabel(p, {4, 205}, name, atlasW, atlasH, 0).adjusted(-1, -1, 1, 1);
-        // Pack the fixed catalogue in the free right-hand strip of the legacy label atlas.
+        // Five columns of short captions below the sprites and selected label.
         names.assign(count, {});
-        const double strip = 528;
-        int top = 3;
-        for (int i = 0; i < count && top + 29 <= atlasH; ++i) {
-            if (objects[i].kind == Asteroid)
-                continue;
-            names[i] = paintLabel(p, {strip, double(top + 12)}, objects[i].name, atlasW, atlasH, 0, true)
-                           .adjusted(-1, -1, 1, 1);
-            top += 29;
+        for (int i = 0; i < count; ++i) {
+            const auto &body = objects[i];
+            const auto caption = body.kind == Comet && body.name.contains(" (") ? body.id : body.name;
+            const QPointF pos(3 + (i % 5) * 153, 265 + (i / 5) * 29);
+            names[i] = paintLabel(p, pos, caption, atlasW, atlasH, 0, true).adjusted(-1, -1, 1, 1);
         }
         p.end();
         texture.reset(window->createTextureFromImage(tiles));
@@ -359,27 +363,36 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         }
     }
     if (showTrails && (layers & 24)) {
+        node->prepareArcs(*this, objects, naturalCount, start);
+        const int steps = spanDays * stepsPerDay;
         for (int j = 0; j < naturalCount; ++j) {
             const auto &body = objects[j];
             if ((body.kind != Comet && body.kind != Asteroid) || !enabled(j))
                 continue;
-            const auto &arc = node->arc(j, body, utc);
+            const auto &arc = node->arc(j);
             const auto &now = positions[j];
             for (int sign : {-1, 1}) {
                 auto last = center + view.offset(now.direction) * (scale * distanceScale(now.km));
                 double phase = 0;
-                for (int i = 1; i <= halfArc; ++i) {
+                for (int i = 1; i <= steps; ++i) {
                     const auto &s = arc[halfArc + sign * i];
-                    const auto pt = center + QPointF(dot(s.direction, skyEast), -dot(s.direction, skyNorth)) *
-                                                 (scale * distanceScale(s.km));
-                    const auto z = dot(s.direction, skyEye);
+                    const auto pt = center + QPointF(dot(s, skyEast), -dot(s, skyNorth)) * scale;
+                    const auto delta = pt - last;
+                    if (i < steps && QPointF::dotProduct(delta, delta) < 2.25)
+                        continue;
+                    const auto z = dot(s, skyEye);
                     const int style = (j == selected ? 2 : 0) + (body.kind == Asteroid);
-                    const double fade = .68 * i / halfArc + (z < 0 ? .18 : 0);
+                    const double fade = .78 * i / steps + (z < 0 ? .18 : 0);
                     const double width = j == selected ? 1.35 : .92;
                     if (sign > 0)
                         stroke(last, pt, z, style, fade, width);
                     else {
                         const double length = QLineF(last, pt).length();
+                        if (!QRectF(last, pt).normalized().adjusted(-2, -2, 2, 2).intersects(boundingRect())) {
+                            phase = std::fmod(phase + length, 7.);
+                            last = pt;
+                            continue;
+                        }
                         for (double at = 0; at < length;) {
                             const double step = std::min(length - at, (phase < 4 ? 4 : 7) - phase);
                             if (phase < 4)
@@ -479,8 +492,8 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             auto tail = pos.direction * float(pos.km) - solar * float(positions[0].km);
             auto v = QVector2D(dot(tail, east), -dot(tail, north)).normalized().toPointF();
             QPointF side(-v.y(), v.x());
-            tails.push_back(QRectF(pt, pt + v * 30).normalized().adjusted(-3, -3, 3, 3));
-            node->quad(cometTile, pt - v * 12 - side * 12, v * 48, side * 24);
+            tails.push_back(QRectF(pt, pt + v * 23).normalized().adjusted(-3, -3, 3, 3));
+            node->quad(cometTile, pt - v * 9 - side * 9, v * 36, side * 18);
         } else if (kind == Asteroid)
             node->sprite(rockTile, pt);
     }
@@ -507,7 +520,9 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     }
     if (overview()) {
         // Reserve the controls, the distance readouts, and all visible natural markers.
-        std::vector<QRectF> occupied{{w - 320, 0, 320, 100}, {w - 62, h / 2 - 115, 62, 230}};
+        std::vector<QRectF> occupied{{w - 410, 0, 410, 100}, {w - 62, h / 2 - 115, 62, 230}};
+        const auto keepClear = r + 10;
+        occupied.emplace_back(center - QPointF(keepClear, keepClear), QSizeF(2 * keepClear, 2 * keepClear));
         occupied.insert(occupied.end(), tails.begin(), tails.end());
         if (selected >= 0) {
             occupied.emplace_back(18, 18, 270, 200);
@@ -520,10 +535,18 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             occupied.emplace_back(hit.center - QPointF(pad, pad), QSizeF(2 * pad, 2 * pad));
         }
         const QRectF safe(8, 8, w - 16, h - 70);
-        for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
-            if (it->index >= naturalCount)
+        std::vector<Hit> labels;
+        for (auto it = hits.rbegin(); it != hits.rend(); ++it)
+            if (it->index < naturalCount)
+                labels.push_back(*it);
+        // A stable catalogue priority avoids changing names whenever two depths cross.
+        std::sort(labels.begin(), labels.end(), [](const Hit &a, const Hit &b) { return a.index < b.index; });
+        int remaining[] = {0, 1, 1, std::clamp(int(h / 110), 4, 10), std::clamp(int(h / 160), 3, 7)};
+        for (const auto &hit : labels) {
+            const int i = hit.index;
+            auto &limit = remaining[objects[i].kind];
+            if (!limit)
                 continue;
-            const int i = it->index;
             const auto tile = node->names[i];
             if (i == selected || tile.isEmpty())
                 continue;
@@ -532,14 +555,15 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             for (auto offset : {QPointF(dx, 0), QPointF(-dx, 0), QPointF(0, -dy), QPointF(0, dy), QPointF(dx, -dy),
                                 QPointF(-dx, -dy), QPointF(dx, dy), QPointF(-dx, dy)}) {
                 QRectF area({}, tile.size());
-                area.moveCenter(it->center + offset);
+                area.moveCenter(hit.center + offset);
                 if (!safe.contains(area) || std::any_of(occupied.begin(), occupied.end(), [&](const QRectF &box) {
                         return area.adjusted(-2, -2, 2, 2).intersects(box);
                     }))
                     continue;
                 node->sprite(tile, area.center());
                 captions.emplace_back(area, i);
-                occupied.push_back(area);
+                --limit;
+                occupied.push_back(area.adjusted(-12, -12, 12, 12));
                 break;
             }
         }

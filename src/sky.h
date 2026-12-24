@@ -25,7 +25,7 @@ struct Body {
 // Rotate all samples into the same equatorial frame before projecting an arc.
 double siderealAngle(double utc);
 QVector3D rotateZ(QVector3D v, double angle);
-constexpr int arcDays = 60, stepsPerDay = 2, halfArc = arcDays * stepsPerDay;
+constexpr int arcDays = 365, stepsPerDay = 2, halfArc = arcDays * stepsPerDay;
 using Arc = std::array<Position, 2 * halfArc + 1>;
 Arc equatorialArc(const Body &body, double utc);
 struct Fleet {

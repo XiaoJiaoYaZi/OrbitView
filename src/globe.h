@@ -18,6 +18,7 @@ void registerOrbitTypes();
 
 class Globe : public QQuickItem {
     Q_OBJECT
+    Q_PROPERTY(int trailDays READ trailDays WRITE setTrailDays NOTIFY trailDaysChanged)
     Q_PROPERTY(bool trails READ trails WRITE setTrails NOTIFY trailsChanged)
     Q_PROPERTY(double viewZoom READ viewZoom NOTIFY viewZoomChanged)
     Q_PROPERTY(bool overview READ overview NOTIFY viewZoomChanged)
@@ -40,6 +41,14 @@ class Globe : public QQuickItem {
     void geometryChange(const QRectF &geometry, const QRectF &old) override;
     QSGNode *updatePaintNode(QSGNode *, UpdatePaintNodeData *) override;
     QVector3D sun() const { return positions[0].direction; }
+    int trailDays() const { return spanDays; }
+    void setTrailDays(int days) {
+        if ((days != 60 && days != 180 && days != sky::arcDays) || days == spanDays)
+            return;
+        spanDays = days;
+        emit trailDaysChanged();
+        update();
+    }
     bool trails() const { return showTrails; }
     void setTrails(bool on) {
         if (on == showTrails)
@@ -87,6 +96,7 @@ class Globe : public QQuickItem {
     bool verifyPick();
   signals:
     void trailsChanged();
+    void trailDaysChanged();
     void viewZoomChanged();
     void filtersChanged();
     void changed();
@@ -108,6 +118,7 @@ class Globe : public QQuickItem {
     void setZoom(double value);
     void updateCamera();
     void updateTrack();
+    int spanDays = 180;
     bool showTrails = true;
     void rebuildFilter();
     QVariantMap row(int i) const;
