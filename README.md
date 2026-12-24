@@ -1,6 +1,6 @@
 # OrbitView · 卫星与天体追踪
 
-Windows x64 原生桌面应用，界面使用 Qt Quick / QML，轨道计算与绘制使用 C++17。仓库包含资源、卫星目录快照和测试，构建和运行均不依赖 MapNative 工作区或 Python。
+Windows x64 原生桌面应用，界面使用 Qt Quick / QML，轨道计算与目标投影使用 C++17，地球使用 GLSL。仓库包含资源、卫星目录快照和测试，构建和运行均不依赖 MapNative 工作区或 Python。
 
 ## 打开与操作
 
@@ -18,13 +18,25 @@ Windows x64 原生桌面应用，界面使用 Qt Quick / QML，轨道计算与�
 - 太阳使用近似黄经与恒星时，月亮采用截断月球级数，月相图标示意受光比例。太阳控制地球昼夜，即使隐藏太阳图标也会继续计算。星空为背景图。经纬度对应地心方向，卫星详情使用星下点大地纬度。
 - 六颗彗星来自 [MPC CometEls](https://minorplanetcenter.net/iau/MPCORB/CometEls.txt)，六颗小行星来自 [NASA/JPL SBDB](https://ssd-api.jpl.nasa.gov/doc/sbdb.html)。2026-12-24 获取的轨道参数和历元见 `assets/bodies.json`。两体椭圆轨道近似，未考虑行星摄动、光行时和彗星喷气。彗尾只表示背向太阳的方向。适合展示，不能用于精密观测或风险评估。小天体轨道根数随版本更新。维护者可在干净构建目录下用 Python 3 和 curl 执行 `python tools/catalog.py` 重建。
 - [JPL CAD](https://ssd-api.jpl.nasa.gov/doc/cad.html) 联网时查询未来 30 天内距地球不超过 0.05 AU 的近地天体，成功缓存后一天内复用。TDB 转 UTC 采用 2026 年附近的 69.184 秒近似。
-- 地图和标签移植自 MapNative `8c4b5ad` 的 `weather_constellations.cpp`、`weather_astro.cpp`、`solar_direction.hpp` 和 `OrbitalCamera`。沿用旧版 QPainter 标签。使用 Qt Quick 的 QQuickPaintedItem 进行正交球面投影和离屏绘制，Qt 场景图负责合成。未捆绑 MapNative 引擎、WebView 或外部 SPIR-V。原项目的过境预报、按国家过滤、星链热力图与模拟链路仍在原入口。
+- 地图和标签移植自 MapNative `8c4b5ad` 的 `weather_constellations.cpp`、`weather_astro.cpp`、`solar_direction.hpp` 和 `OrbitalCamera`。沿用旧版 QPainter 标签。地球由 Qt Quick ShaderEffect 和 `src/earth.frag` 绘制，单份 GLSL 经 Qt Shader Tools 编译并嵌入应用。卫星和天体、轨迹与标签使用 Qt 场景图批量合成。只在筛选变化或换目录时重建目标索引，隐藏卫星后跳过卫星推演。普通播放每 125 毫秒更新一次位置，加速播放每 16 毫秒更新一次。相机拖动和滚轮缩放独立于推演定时器。未捆绑 MapNative 引擎、WebView 或外部 SPIR-V。原项目的过境预报、按国家过滤、星链热力图与模拟链路仍在原入口。
 
 ## Windows 构建和回归
 
-需要 CMake 3.24+、Ninja、Qt 6.5+ 的 Quick、Quick Controls、Network、SVG、Test 和匹配的 C++ 编译器。`windows.cmd` 默认使用 D 盘的 Qt 6.11.1 和 MinGW 13.1，可覆盖 `QTDIR` 和 `QTTOOLS`。直接运行脚本会构建、测试并启动。`windows.cmd test` 只构建与测试，`windows.cmd package` 另用 windeployqt 在 `dist` 生成目录。测试机须支持 OpenGL 和 Vulkan，可用 `-DBUILD_TESTING=OFF` 单独构建应用。运行时默认由 Qt 选择后端，`QSG_RHI_BACKEND=opengl` 或 `vulkan` 可明确指定。
+需要 CMake 3.24+、Ninja、Qt 6.5+ 的 Quick、Quick Controls、Network、Concurrent、Shader Tools、SVG、Test 和匹配的 C++ 编译器。`windows.cmd` 默认使用 D 盘的 Qt 6.11.1 和 MinGW 13.1，可覆盖 `QTDIR` 和 `QTTOOLS`。直接运行脚本会构建、测试并启动。`windows.cmd test` 只构建与测试，`windows.cmd package` 另用 windeployqt 在 `dist` 生成目录。测试机须支持 OpenGL 和 Vulkan，可用 `-DBUILD_TESTING=OFF` 单独构建应用。运行时默认由 Qt 选择后端，`QSG_RHI_BACKEND=opengl` 或 `vulkan` 可明确指定。
 
 `physics` 检查原项目的三组 SGP4 坐标、日月独立参考、彗星距离和交互状态。`input` 通过 Qt Test 对真实 QML 窗口发送鼠标键盘事件。`quick-opengl` 与 `quick-vulkan` 在固定 UTC 检查实际后端、拾取和截图。测试只用内置快照。
+
+## Windows 连续拖动测试
+
+在配置好 Qt 与 MinGW 的 PowerShell 里执行下列命令。窗口收到 `frameSwapped` 后旋转 5 个逻辑像素，预热 6 帧后统计帧间隔。默认暂停在快照时刻，分别测隐藏卫星、隐藏卫星放大三倍、隐藏所有目标、精选及全部卫星。设置 `ORBITVIEW_MAXIMIZE=1` 可最大化测试，`ORBITVIEW_PLAY=1` 或 `60` 可同时播放。结果反映窗口换帧速度，受显示器刷新率限制。
+
+```powershell
+$env:MAPNATIVE_OFFLINE = '1'
+$env:ORBITVIEW_FIXTURES = '1'
+$env:QT_QUICK_CONTROLS_STYLE = 'Basic'
+$env:ORBITVIEW_BENCH = '150'
+.\build\orbit-input.exe panBenchmark -o -,txt
+```
 
 ## 署名
 

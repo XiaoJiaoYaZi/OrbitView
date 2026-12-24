@@ -515,6 +515,37 @@ ApplicationWindow {
         anchors.left: side.right
         anchors.right: parent.right
         height: parent.height
+        Rectangle {
+            anchors.fill: globe
+            clip: true
+            color: "#030918"
+            Image {
+                anchors.fill: parent
+                source: "qrc:/assets/stars.png"
+                opacity: .6
+            }
+            ShaderEffect {
+                objectName: "earth"
+                anchors.centerIn: parent
+                anchors.alignWhenCentered: false
+                readonly property real radius: globe.radiusScale * Math.min(parent.width, parent.height)
+                width: radius * 2.46
+                height: width
+                readonly property vector3d eye: globe.eye
+                readonly property vector3d east: globe.east
+                readonly property vector3d north: globe.north
+                readonly property vector3d sun: globe.sun
+                property Image dayMap: Image {
+                    source: "qrc:/assets/day.jpg"
+                    visible: false
+                }
+                property Image lightMap: Image {
+                    source: "qrc:/assets/lights-water.png"
+                    visible: false
+                }
+                fragmentShader: "qrc:/src/earth.frag.qsb"
+            }
+        }
         Globe {
             id: globe
             objectName: "globe"

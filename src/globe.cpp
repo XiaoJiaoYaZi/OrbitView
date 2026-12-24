@@ -6,6 +6,7 @@
 #include <QNetworkReply>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QtConcurrentMap>
 using namespace sky;
 namespace {
 const QByteArray url = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv";
@@ -24,11 +25,8 @@ bool save(QString file, QByteArray bytes) {
     return f.open(QFile::WriteOnly) && f.write(bytes) == bytes.size() && f.commit();
 }
 } // namespace
-Globe::Globe()
-    : day(":/assets/day.jpg"), night(":/assets/lights-water.png"), stars(":/assets/stars.png"),
-      moon(":/assets/moon.jpg") {
-    day = day.convertToFormat(QImage::Format_RGB32);
-    night = night.convertToFormat(QImage::Format_RGB32);
+Globe::Globe() : moon(":/assets/moon.jpg") {
+    setFlag(ItemHasContents);
     offline = qgetenv("MAPNATIVE_OFFLINE") == "1" || QCoreApplication::arguments().contains("--offline");
     auto db = qEnvironmentVariable("MAPNATIVE_CACHE_DB", qEnvironmentVariable("MAPBOX_CACHE_DB"));
 #ifdef Q_OS_WIN
@@ -62,10 +60,12 @@ Globe::Globe()
             else {
                 offset = 3600;
                 rate = 0;
+                timer.stop();
             }
         }
         updateFrame();
     });
+    timer.setTimerType(Qt::PreciseTimer);
     timer.start(125);
     if (!offline) {
         QTimer::singleShot(600, this, &Globe::refresh);
@@ -104,6 +104,7 @@ void Globe::load(Fleet fleet) {
             selected = j;
     if (selected < 0)
         tracking = false;
+    rebuildFilter();
     hits.clear();
     labelBox = {};
     updateFrame();
@@ -230,30 +231,78 @@ bool Globe::enabled(int j) const {
         return o.group == "空间站" || o.group == "气象" || o.group == "导航" || o.group == "科学";
     return o.group == groups[group];
 }
+void Globe::updateCamera() {
+    const double a = lon * rad, b = lat * rad;
+    eye = QVector3D(cos(b) * cos(a), cos(b) * sin(a), sin(b));
+    east = QVector3D(-sin(a), cos(a), 0);
+    north = QVector3D::crossProduct(eye, east);
+    emit cameraChanged();
+    if (!visibleIndices.empty())
+        update();
+}
+void Globe::updateTrack() {
+    if (selected < 0)
+        return;
+    track[0] = positions[selected];
+    for (int i = 1; i < int(track.size()); ++i)
+        track[i] = objects[selected].at(start + offset + i * 30);
+}
 void Globe::updateFrame() {
-    for (int j = 0; j < int(objects.size()); ++j)
-        if (j == selected || j == 0 || enabled(j))
-            positions[j] = objects[j].at(start + offset);
+    positions[0] = objects[0].at(start + offset);
+    emit sunlightChanged();
+    // Each Body::at call uses a local SGP4 record. No thread writes the same slot twice.
+    auto propagate = [this, utc = start + offset](int j) {
+        if (j != 0)
+            positions[j] = objects[j].at(utc);
+    };
+    if (satelliteCount >= 2000)
+        QtConcurrent::blockingMap(visibleIndices, propagate);
+    else
+        std::for_each(visibleIndices.cbegin(), visibleIndices.cend(), propagate);
     if (selected >= 0 && positions[selected].km <= 0) {
         selected = -1;
         tracking = false;
     }
+    updateTrack();
     if (tracking && selected >= 0) {
         lon = positions[selected].lon();
         lat = positions[selected].lat();
+        updateCamera();
+    } else if (!visibleIndices.empty()) {
+        update();
     }
     emit changed();
-    update();
 }
 int Globe::filteredCount() const {
-    int n = 0;
-    for (int j = naturalCount; j < int(objects.size()); ++j)
-        n += enabled(j);
-    return n;
+    return satelliteCount;
+}
+void Globe::rebuildFilter() {
+    visibleIndices.clear();
+    satelliteCount = 0;
+    styles.resize(objects.size());
+    const int limit = (layers & 1) ? int(objects.size()) : naturalCount;
+    for (int j = limit - 1; j >= 0; --j) {
+        if (!enabled(j))
+            continue;
+        visibleIndices.push_back(j);
+        if (j < naturalCount)
+            continue;
+        ++satelliteCount;
+        auto &category = objects[j].group;
+        styles[j] = category == "空间站" ? 0
+                    : category == "导航" ? 1
+                    : category == "气象" ? 2
+                    : category == "星链" ? 3
+                                         : 4;
+    }
+    hits.clear();
+    labelBox = {};
+    update(); // Drop the previous scene node even when every layer is now hidden.
 }
 void Globe::filter(int g, int mask) {
     group = qBound(0, g, int(groups.size() - 1));
     layers = mask;
+    rebuildFilter();
     emit filtersChanged();
     if (selected >= 0 && !enabled(selected)) {
         selected = -1;
@@ -274,8 +323,9 @@ void Globe::select(int j, bool center) {
             zoom = 1;
         }
     }
+    updateTrack();
     emit changed();
-    update();
+    updateCamera();
 }
 void Globe::reset() {
     zoom = 1;
@@ -283,7 +333,7 @@ void Globe::reset() {
     lon = std::remainder(positions[0].lon() + 65, 360.);
     lat = 19;
     emit changed();
-    update();
+    updateCamera();
 }
 void Globe::follow() {
     if (selected < 0)
@@ -292,15 +342,17 @@ void Globe::follow() {
     updateFrame();
 }
 void Globe::pan(double x, double y) {
-    tracking = false;
+    if (tracking) {
+        tracking = false;
+        emit changed();
+    }
     lon = std::remainder(lon - x * .26 / zoom, 360.);
     lat = qBound(-90., lat + y * .26 / zoom, 90.);
-    emit changed();
-    update();
+    updateCamera();
 }
 void Globe::magnify(double f) {
     zoom = qBound(.3, zoom * f, 5.);
-    update();
+    updateCamera();
 }
 void Globe::pick(double x, double y) {
     if (labelBox.contains({x, y}))
@@ -330,6 +382,10 @@ void Globe::play(int r) {
     if (offset >= 3600 && r)
         offset = 0;
     rate = r;
+    if (rate == 0)
+        timer.stop();
+    else
+        timer.start(rate > 1 ? 16 : 125);
     live = false;
     elapsed.restart();
     updateFrame();

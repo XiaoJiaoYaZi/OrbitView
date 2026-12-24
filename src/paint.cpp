@@ -1,7 +1,8 @@
 #include "globe.h"
 #include <QPainter>
-#include <QPainterPath>
 #include <QQuickWindow>
+#include <QSGGeometryNode>
+#include <QSGTextureMaterial>
 using namespace sky;
 namespace {
 int channel(double v) {
@@ -36,146 +37,80 @@ QRectF paintLabel(QPainter &p, QPointF pt, QString name, double w, double h, dou
     p.drawText(box, Qt::AlignCenter, name);
     return box;
 }
-} // namespace
-void Globe::earthImage(int r, QVector3D sun, QVector3D east, QVector3D north, QVector3D eye) {
-    if (earthDisc.width() == 2 * r && cachedAxis == eye && (sun - cachedSun).length() < .002)
-        return;
-    cachedAxis = eye;
-    cachedSun = sun;
-    earthDisc = QImage(2 * r, 2 * r, QImage::Format_ARGB32_Premultiplied);
-    earthDisc.fill(Qt::transparent);
-    for (int j = 0; j < 2 * r; ++j) {
-        auto out = reinterpret_cast<QRgb *>(earthDisc.scanLine(j));
-        const double y = 1. - (j + .5) / r;
-        for (int k = 0; k < 2 * r; ++k) {
-            double x = (k + .5) / r - 1, z2 = 1 - x * x - y * y;
-            if (z2 <= 0)
-                continue;
-            double z = sqrt(z2);
-            auto n = eye * float(z) + east * float(x) + north * float(y);
-            double u = .5 + atan2(n.y(), n.x()) / (360 * rad),
-                   v = .5 - asin(qBound(-1.f, n.z(), 1.f)) / (180 * rad);
-            auto texel = [&](const QImage &im) {
-                auto line = reinterpret_cast<const QRgb *>(
-                    im.constScanLine(std::min(im.height() - 1, int(v * im.height()))));
-                return line[std::min(im.width() - 1, int(u * im.width()))];
-            };
-            auto a = texel(day), b = texel(night);
-            double light = QVector3D::dotProduct(n, sun);
-            double mix = qBound(0., .5 + light * 4.5, 1.);
-            mix = mix * mix * (3 - 2 * mix);
-            double intensity = .135 + mix * (.36 + .71 * sqrt(qMax(0., light)));
-            double lights = (1 - mix) * (qRed(b) * 1.35 + qBlue(b) * .68);
-            double edge = (1 - z) * (1 - z) * (.36 + mix * .64), sea = qGreen(b) / 255.;
-            double haze = (.17 + .83 * mix) * sea;
-            out[k] = qRgb(channel(4 + qRed(a) * intensity + lights + edge * 64),
-                          channel(10 + qGreen(a) * intensity + lights * .78 + edge * 151 + haze * 23),
-                          channel(21 + qBlue(a) * intensity + lights * .46 + edge * 236 + haze * 55));
-        }
-    }
+
+// Atlas coordinates are logical pixels. All overlays, including the track, share one texture.
+constexpr int atlasW = 768, atlasH = 256;
+const QRectF sunTile(0, 0, 160, 160), moonTile(160, 0, 56, 56), cometTile(218, 0, 48, 24),
+    rockTile(218, 26, 24, 24);
+const QRectF pathTile(300, 8, 120, 4);
+QRectF satelliteTile(int style, int level) {
+    return {160. + 26 * style, 58. + 26 * level, 26, 26};
 }
-void Globe::paint(QPainter *p) {
-    const double w = width(), h = height(), r = zoom * std::min(w, h) * (actual ? .12 : .302);
-    if (r < 2 || positions.empty())
-        return;
-    p->setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-    p->fillRect(boundingRect(), QColor("#030918"));
-    p->setOpacity(.6);
-    p->drawImage(boundingRect(), stars);
-    p->setOpacity(1);
-    QPointF c(w / 2, h / 2);
-    const double a = lon * rad, b = lat * rad;
-    QVector3D eye(cos(b) * cos(a), cos(b) * sin(a), sin(b)), east(-sin(a), cos(a), 0),
-        north = QVector3D::crossProduct(eye, east);
-    const auto sun = positions[0].direction;
-    QRadialGradient halo(c, r * 1.23);
-    halo.setColorAt(0, QColor(20, 82, 178, 110));
-    halo.setColorAt(.77, QColor(36, 104, 220, 82));
-    halo.setColorAt(.81, QColor(65, 168, 255, 146));
-    halo.setColorAt(.835, QColor(30, 112, 228, 68));
-    halo.setColorAt(1, QColor(19, 69, 167, 0));
-    p->setPen(Qt::NoPen);
-    p->setBrush(halo);
-    p->drawEllipse(c, r * 1.23, r * 1.23);
-    earthImage(qBound(2, qRound(r * 1.45), 780), sun, east, north, eye);
-    p->drawImage(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), earthDisc);
-    p->setBrush(Qt::NoBrush);
-    p->setPen(QPen(QColor(131, 208, 255, 155), 1.1));
-    p->drawEllipse(c, r, r);
-    auto dot = [](QVector3D v, QVector3D u) { return double(QVector3D::dotProduct(v, u)); };
-    auto project = [&](Position pos, Kind kind, QPointF &pt) {
-        if (!pos.km)
-            return false;
-        double radius = kind == Satellite
-                            ? (actual ? pos.km / earth : 1 + .21 * log1p(qMax(0., pos.km - earth) / 650.))
-                            : (kind == Moon  ? 1.33
-                               : kind == Sun ? 1.49
-                                             : 1.38 + .083 * log1p(pos.km / au));
-        double x = dot(pos.direction, east) * radius, y = -dot(pos.direction, north) * radius;
-        pt = c + QPointF(x * r, y * r);
-        return dot(pos.direction, eye) >= 0 || x * x + y * y >= 1;
-    };
-    hits.clear();
-    labelBox = {};
-    if (selected >= 0) {
-        auto &target = objects[selected];
-        QPointF prev;
-        bool prevOk = false;
-        for (int j = 0; j <= 120; j++) {
-            QPointF pt;
-            bool ok = project(target.at(start + offset + 30 * j), target.kind, pt);
-            if (ok && prevOk) {
-                p->setPen(QPen(QColor(96, 240, 226, 235 - j), 1.65));
-                p->drawLine(prev, pt);
-            }
-            prev = pt;
-            prevOk = ok;
-        }
+QRectF ringTile(int index) {
+    return {302. + 48 * std::min(index, 2), 30, 48, 48};
+}
+class Batch : public QSGGeometryNode {
+    QSGGeometry mesh{QSGGeometry::defaultAttributes_TexturedPoint2D(), 0};
+    QSGTextureMaterial material;
+    // Qt may compare a sibling material while this batch switches to a new atlas.
+    std::shared_ptr<QSGTexture> retained;
+
+  public:
+    Batch() {
+        mesh.setDrawingMode(QSGGeometry::DrawTriangles);
+        material.setFiltering(QSGTexture::Linear);
+        setGeometry(&mesh);
+        setMaterial(&material);
     }
-    QPointF mark;
-    bool found = false;
-    for (int j = int(objects.size()) - 1; j >= 0; --j) {
-        if (!enabled(j))
-            continue;
-        auto &o = objects[j];
-        auto pos = positions[j];
-        QPointF pt;
-        if (!project(pos, o.kind, pt) || !boundingRect().contains(pt))
-            continue;
-        hits.push_back({pt, j});
-        if (selected == j) {
-            mark = pt;
-            found = true;
+    void upload(const std::shared_ptr<QSGTexture> &atlas, const QSGGeometry::TexturedPoint2D *data, int count) {
+        if (retained != atlas) {
+            material.setTexture(atlas.get());
+            retained = atlas;
+            markDirty(DirtyMaterial);
         }
-        p->setPen(Qt::NoPen);
-        if (o.kind == Satellite) {
-            bool station = o.group == "空间站";
-            double size = station ? 3.9 : group == 0 ? 1.85 : group == 1 || group == 3 ? .95 : 1.55;
-            QColor color = station             ? QColor("#ffffff")
-                           : o.group == "导航" ? QColor("#60dafa")
-                           : o.group == "气象" ? QColor("#a999ff")
-                           : o.group == "星链" ? QColor(101, 181, 255, 152)
-                                               : QColor(118, 240, 213, 204);
-            if (group == 0 || station)
-                glow(*p, pt, size * 3, QColor(color.red(), color.green(), color.blue(), 85));
-            p->setBrush(color);
-            p->drawEllipse(pt, size, size);
-        } else if (o.kind == Sun) {
-            glow(*p, pt, 78, QColor(255, 141, 15, 128));
-            glow(*p, pt, 40, QColor(255, 177, 18, 196));
-            QRadialGradient g(pt, 18);
-            g.setColorAt(0, QColor("#fffdea"));
-            g.setColorAt(.8, QColor("#ffdf7b"));
-            g.setColorAt(1, QColor("#ffa035"));
-            p->setBrush(g);
-            p->drawEllipse(pt, 18., 18.);
-        } else if (o.kind == Moon) {
-            // Show the illuminated fraction on a small sphere viewed from Earth.
-            glow(*p, pt, 27, QColor(195, 225, 255, 100));
+        mesh.allocate(count);
+        std::copy_n(data, count, mesh.vertexDataAsTexturedPoint2D());
+        markDirty(DirtyGeometry);
+    }
+};
+class Overlay : public QSGNode {
+    std::shared_ptr<QSGTexture> texture;
+    QString title;
+    int phase = -2;
+
+    QVector<QSGGeometry::TexturedPoint2D> vertices;
+
+  public:
+    QRectF label;
+    void prepare(QQuickWindow *window, const QString &name, const QImage &moon, double facing, bool showMoon) {
+        vertices.clear();
+        int key = qRound(facing * 1000);
+        if (texture && title == name && (!showMoon || phase == key))
+            return;
+        phase = showMoon ? key : -2000;
+
+        title = name;
+        QImage tiles(atlasW * 2, atlasH * 2, QImage::Format_ARGB32_Premultiplied);
+        tiles.fill(Qt::transparent);
+        tiles.setDevicePixelRatio(2);
+        QPainter p(&tiles);
+        p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        auto pt = sunTile.center();
+        glow(p, pt, 78, QColor(255, 141, 15, 128));
+        glow(p, pt, 40, QColor(255, 177, 18, 196));
+        QRadialGradient g(pt, 18);
+        g.setColorAt(0, QColor("#fffdea"));
+        g.setColorAt(.8, QColor("#ffdf7b"));
+        g.setColorAt(1, QColor("#ffa035"));
+        p.setBrush(g);
+        p.drawEllipse(pt, 18., 18.);
+        for (int flip = 0; showMoon && flip < 2; ++flip) {
+            pt = moonTile.center() + QPointF(300 * flip, 0);
+            glow(p, pt, 27, QColor(195, 225, 255, 100));
             QImage disc(48, 48, QImage::Format_ARGB32_Premultiplied);
             disc.fill(Qt::transparent);
-            double facing = -dot(sun, pos.direction), side = sqrt(qMax(0., 1 - facing * facing));
-            if (dot(sun, east) < 0)
+            double side = sqrt(qMax(0., 1 - facing * facing));
+            if (flip)
                 side = -side;
             for (int y = 0; y < 48; y++)
                 for (int x = 0; x < 48; x++) {
@@ -190,32 +125,168 @@ void Globe::paint(QPainter *p) {
                                   qRgb(channel(qRed(m) * brightness), channel(qGreen(m) * brightness),
                                        channel(qBlue(m) * brightness + 5)));
                 }
-            p->drawImage(QRectF(pt.x() - 12, pt.y() - 12, 24, 24), disc);
-        } else if (o.kind == Comet) {
-            auto tail = pos.direction * float(pos.km) - sun * float(positions[0].km);
-            auto v = QVector2D(dot(tail, east), -dot(tail, north)).normalized().toPointF();
-            QPointF side(-v.y(), v.x());
-            QLinearGradient g(pt, pt + v * 32);
-            g.setColorAt(0, QColor(97, 255, 209, 222));
-            g.setColorAt(1, QColor(65, 217, 214, 0));
-            p->setBrush(g);
-            p->drawPolygon(
-                QPolygonF{pt - side * 2, pt + side * 2, pt + v * 32 + side * 5, pt + v * 32 - side * 5});
-            glow(*p, pt, 10, QColor(58, 255, 202, 200));
-            p->setBrush(QColor("#bdffed"));
-            p->drawEllipse(pt, 3., 3.);
-        } else {
-            glow(*p, pt, 11, QColor(243, 145, 82, 120));
-            p->setBrush(QColor("#f6a56b"));
-            p->drawPolygon(QPolygonF{pt + QPointF(-4, 1), pt + QPointF(-2, -4), pt + QPointF(3, -3),
-                                     pt + QPointF(4, 2), pt + QPointF(0, 4)});
+            p.drawImage(QRectF(pt.x() - 12, pt.y() - 12, 24, 24), disc);
+        }
+        pt = cometTile.topLeft() + QPointF(12, 12);
+        QLinearGradient tail(pt, pt + QPointF(32, 0));
+        tail.setColorAt(0, QColor(97, 255, 209, 222));
+        tail.setColorAt(1, QColor(65, 217, 214, 0));
+        p.setBrush(tail);
+        p.drawPolygon(
+            QPolygonF{pt - QPointF(0, 2), pt + QPointF(0, 2), pt + QPointF(32, 5), pt + QPointF(32, -5)});
+        glow(p, pt, 10, QColor(58, 255, 202, 200));
+        p.setBrush(QColor("#bdffed"));
+        p.drawEllipse(pt, 3., 3.);
+        pt = rockTile.center();
+        glow(p, pt, 11, QColor(243, 145, 82, 120));
+        p.setBrush(QColor("#f6a56b"));
+        p.drawPolygon(QPolygonF{pt + QPointF(-4, 1), pt + QPointF(-2, -4), pt + QPointF(3, -3), pt + QPointF(4, 2),
+                                pt + QPointF(0, 4)});
+        const QColor colors[] = {Qt::white, QColor("#60dafa"), QColor("#a999ff"), QColor(101, 181, 255, 152),
+                                 QColor(118, 240, 213, 204)};
+        const double sizes[] = {1.85, .95, 1.55};
+        for (int style = 0; style < 5; ++style)
+            for (int level = 0; level < 3; ++level) {
+                pt = satelliteTile(style, level).center();
+                double size = style == 0 ? 3.9 : sizes[level];
+                auto color = colors[style];
+                if (!level || !style)
+                    glow(p, pt, size * 3, QColor(color.red(), color.green(), color.blue(), 85));
+                p.setBrush(color);
+                p.drawEllipse(pt, size, size);
+            }
+        QLinearGradient gradient(pathTile.topLeft(), pathTile.topRight());
+        gradient.setColorAt(0, QColor(96, 240, 226, 235));
+        gradient.setColorAt(1, QColor(96, 240, 226, 115));
+        p.fillRect(pathTile.adjusted(0, 1.175, 0, -1.175), gradient);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor("#6de4ff"), 1.5));
+        for (int j = 0; j < 3; ++j) {
+            double radius = j == 0 ? 22 : j == 1 ? 15 : 9;
+            p.drawEllipse(ringTile(j).center(), radius, radius);
+        }
+        if (!name.isEmpty())
+            label = paintLabel(p, {4, 205}, name, atlasW, atlasH, 0).adjusted(-1, -1, 1, 1);
+        p.end();
+        texture.reset(window->createTextureFromImage(tiles));
+    }
+    void quad(QRectF src, QPointF tl, QPointF right, QPointF down) {
+        auto a = tl, b = tl + right, c = tl + down, d = b + down;
+        float u = src.left() / atlasW, v = src.top() / atlasH, U = src.right() / atlasW, V = src.bottom() / atlasH;
+        auto vertex = [&](QPointF xy, float x, float y) { vertices.emplaceBack().set(xy.x(), xy.y(), x, y); };
+        vertex(a, u, v);
+        vertex(b, U, v);
+        vertex(c, u, V);
+        vertex(c, u, V);
+        vertex(b, U, v);
+        vertex(d, U, V);
+    }
+    void sprite(QRectF src, QPointF center) {
+        quad(src, center - QPointF(src.width() / 2, src.height() / 2), {src.width(), 0}, {0, src.height()});
+    }
+    void submit() {
+        // The Qt Quick batch renderer can generate 16-bit indices. Split on a quad boundary.
+        auto batch = static_cast<Batch *>(firstChild());
+        constexpr int limit = 60000;
+        for (int i = 0; i < vertices.size(); i += limit) {
+            if (!batch)
+                batch = new Batch;
+            batch->upload(texture, vertices.constData() + i, std::min(limit, int(vertices.size()) - i));
+            if (!batch->parent())
+                appendChildNode(batch);
+            batch = static_cast<Batch *>(batch->nextSibling());
+        }
+        while (batch) {
+            auto next = static_cast<Batch *>(batch->nextSibling());
+            removeChildNode(batch);
+            delete batch;
+            batch = next;
         }
     }
-    if (found) {
-        p->setBrush(Qt::NoBrush);
-        p->setPen(QPen(QColor("#6de4ff"), 1.5));
-        double size = selected == 0 ? 22 : selected == 1 ? 15 : 9;
-        p->drawEllipse(mark, size, size);
-        labelBox = paintLabel(*p, mark, objects[selected].name, w, h, size + 4);
+};
+} // namespace
+QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
+    const double w = width(), h = height(), r = radiusScale() * std::min(w, h);
+    hits.clear();
+    labelBox = {};
+    if (r < 2 || visibleIndices.empty()) {
+        delete old;
+        return nullptr;
     }
+    auto node = old ? static_cast<Overlay *>(old) : new Overlay;
+    QPointF c(w / 2, h / 2);
+    auto dot = [](QVector3D v, QVector3D u) { return double(QVector3D::dotProduct(v, u)); };
+    auto project = [&](Position pos, Kind kind, QPointF &pt) {
+        if (!pos.km)
+            return false;
+        double radius = kind == Satellite
+                            ? (actual ? pos.km / earth : 1 + .21 * log1p(qMax(0., pos.km - earth) / 650.))
+                            : (kind == Moon  ? 1.33
+                               : kind == Sun ? 1.49
+                                             : 1.38 + .083 * log1p(pos.km / au));
+        double x = dot(pos.direction, east) * radius, y = -dot(pos.direction, north) * radius;
+        pt = c + QPointF(x * r, y * r);
+        return dot(pos.direction, eye) >= 0 || x * x + y * y >= 1;
+    };
+    auto solar = sun();
+    node->prepare(window(), selected < 0 ? QString() : objects[selected].name, moon,
+                  -dot(solar, positions[1].direction), layers & (1 << Moon));
+    if (selected >= 0) {
+        QPointF prev;
+        bool prevOk = false;
+        for (int j = 0; j < int(track.size()); ++j) {
+            QPointF pt;
+            bool ok = project(track[j], objects[selected].kind, pt);
+            if (ok && prevOk) {
+                QPointF along = pt - prev;
+                QPointF side = QVector2D(-along.y(), along.x()).normalized().toPointF() * 2;
+                node->quad({pathTile.left() + j - .75, pathTile.top(), .5, 4}, prev - side, along, side * 2);
+            }
+            prev = pt;
+            prevOk = ok;
+        }
+    }
+    const int level = group == 0 ? 0 : group == 1 || group == 3 ? 1 : 2;
+    QPointF mark;
+    bool found = false;
+    for (int j : visibleIndices) {
+        const auto &pos = positions[j];
+        const Kind kind = j >= naturalCount ? Satellite : objects[j].kind;
+        QPointF pt;
+        if (!project(pos, kind, pt) || !boundingRect().contains(pt))
+            continue;
+        hits.push_back({pt, j});
+        if (j == selected) {
+            mark = pt;
+            found = true;
+        }
+        if (kind == Satellite) {
+            auto tile = satelliteTile(styles[j], level);
+            // Dense groups only need a few pixels of the transparent tile.
+            if (level && styles[j])
+                tile = tile.adjusted(10, 10, -10, -10);
+            node->sprite(tile, pt);
+        } else if (kind == Comet) {
+            auto tail = pos.direction * float(pos.km) - solar * float(positions[0].km);
+            auto v = QVector2D(dot(tail, east), -dot(tail, north)).normalized().toPointF();
+            QPointF side(-v.y(), v.x());
+            node->quad(cometTile, pt - v * 12 - side * 12, v * 48, side * 24);
+        } else if (kind == Moon)
+            node->sprite(moonTile.translated(dot(solar, east) < 0 ? 300 : 0, 0), pt);
+        else
+            node->sprite(kind == Sun ? sunTile : rockTile, pt);
+    }
+    if (found) {
+        node->sprite(ringTile(selected), mark);
+        const double gap = (selected == 0 ? 22 : selected == 1 ? 15 : 9) + 4;
+        labelBox = QRectF(QPointF(), node->label.size() - QSizeF(2, 2));
+        labelBox.moveLeft(mark.x() + gap);
+        if (labelBox.right() > w)
+            labelBox.moveRight(mark.x() - gap);
+        labelBox.moveLeft(qMax(1., labelBox.left()));
+        labelBox.moveTop(qBound(1., mark.y() - labelBox.height() / 2, qMax(1., h - labelBox.height() - 1)));
+        node->sprite(node->label, labelBox.center());
+    }
+    node->submit();
+    return node;
 }

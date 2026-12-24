@@ -5,12 +5,18 @@
 #include <QImage>
 #include <QLockFile>
 #include <QNetworkAccessManager>
-#include <QQuickPaintedItem>
+#include <QQuickItem>
 #include <QTimeZone>
 #include <QTimer>
+#include <array>
 
-class Globe : public QQuickPaintedItem {
+class Globe : public QQuickItem {
     Q_OBJECT
+    Q_PROPERTY(QVector3D eye MEMBER eye NOTIFY cameraChanged)
+    Q_PROPERTY(QVector3D east MEMBER east NOTIFY cameraChanged)
+    Q_PROPERTY(QVector3D north MEMBER north NOTIFY cameraChanged)
+    Q_PROPERTY(QVector3D sun READ sun NOTIFY sunlightChanged)
+    Q_PROPERTY(double radiusScale READ radiusScale NOTIFY cameraChanged)
     Q_PROPERTY(QVariantMap detail READ detail NOTIFY changed)
     Q_PROPERTY(QVariantMap clock READ clock NOTIFY changed)
     Q_PROPERTY(QVariantList catalog READ catalog NOTIFY catalogChanged)
@@ -21,7 +27,9 @@ class Globe : public QQuickPaintedItem {
     Q_PROPERTY(int count READ count NOTIFY catalogChanged)
   public:
     Globe();
-    void paint(QPainter *) override;
+    QSGNode *updatePaintNode(QSGNode *, UpdatePaintNodeData *) override;
+    QVector3D sun() const { return positions[0].direction; }
+    double radiusScale() const { return zoom * (actual ? .12 : .302); }
     QVariantMap detail() const;
     QVariantMap clock() const;
     QVariantList catalog() const { return list; }
@@ -45,7 +53,7 @@ class Globe : public QQuickPaintedItem {
     Q_INVOKABLE void trueScale(bool value) {
         actual = value;
         zoom = 1;
-        update();
+        updateCamera();
     }
     void freeze(double t) {
         start = t;
@@ -55,6 +63,8 @@ class Globe : public QQuickPaintedItem {
     }
     bool verifyPick();
   signals:
+    void cameraChanged();
+    void sunlightChanged();
     void filtersChanged();
     void changed();
     void catalogChanged();
@@ -70,7 +80,9 @@ class Globe : public QQuickPaintedItem {
     }
     bool loadPasses(QByteArray data, QString origin);
     void fetchPasses();
-    void earthImage(int radius, QVector3D sun, QVector3D east, QVector3D north, QVector3D eye);
+    void updateCamera();
+    void updateTrack();
+    void rebuildFilter();
     QVariantMap row(int i) const;
     bool enabled(int i) const;
     std::vector<sky::Body> objects;
@@ -84,8 +96,12 @@ class Globe : public QQuickPaintedItem {
     QString message, root, cache, source;
     QStringList groups = {"精选", "全部", "空间站", "星链", "导航", "气象", "对地观测", "科学", "通信", "其他"};
     QVariantList list, passes;
-    QImage day, night, stars, moon, earthDisc;
-    QVector3D cachedAxis, cachedSun;
+    QImage moon;
+    QVector3D eye, east, north;
+    std::array<sky::Position, 121> track;
+    std::vector<int> visibleIndices;
+    std::vector<int> styles;
+    int satelliteCount = 0;
     double start = 0, offset = 0, median = 0, lon = 0, lat = 0, zoom = 1;
     int naturalCount = 0;
     int rate = 1, selected = -1, layers = 31, group = 0;
