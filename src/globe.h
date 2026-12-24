@@ -18,6 +18,8 @@ void registerOrbitTypes();
 
 class Globe : public QQuickItem {
     Q_OBJECT
+    Q_PROPERTY(double viewZoom READ viewZoom NOTIFY viewZoomChanged)
+    Q_PROPERTY(bool overview READ overview NOTIFY viewZoomChanged)
     Q_PROPERTY(MapItem *earthMap READ earthMap WRITE setEarthMap)
     Q_PROPERTY(int starlinkCount READ starlinkCount NOTIFY catalogChanged)
     Q_PROPERTY(QVariantMap detail READ detail NOTIFY changed)
@@ -37,7 +39,12 @@ class Globe : public QQuickItem {
     void geometryChange(const QRectF &geometry, const QRectF &old) override;
     QSGNode *updatePaintNode(QSGNode *, UpdatePaintNodeData *) override;
     QVector3D sun() const { return positions[0].direction; }
-    double radiusScale() const { return zoom * (actual ? .12 : .302); }
+    double viewZoom() const { return zoom; }
+    bool overview() const { return zoom < 2.0; }
+    double radiusScale() const { return zoom / closeZoom * (actual ? .12 : .302); }
+    Q_INVOKABLE double distanceScale(double km) const;
+    Q_INVOKABLE void frameView(bool wide);
+    double selectedRadius() const;
     QVariantMap detail() const;
     QVariantMap clock() const;
     QVariantList catalog() const { return list; }
@@ -60,7 +67,6 @@ class Globe : public QQuickItem {
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void trueScale(bool value) {
         actual = value;
-        zoom = 1;
         updateCamera();
     }
     void freeze(double t) {
@@ -71,6 +77,7 @@ class Globe : public QQuickItem {
     }
     bool verifyPick();
   signals:
+    void viewZoomChanged();
     void filtersChanged();
     void changed();
     void catalogChanged();
@@ -86,6 +93,9 @@ class Globe : public QQuickItem {
     }
     bool loadPasses(QByteArray data, QString origin);
     void fetchPasses();
+    static constexpr double closeZoom = 6.5;
+    void aimAtSelection();
+    void setZoom(double value);
     void updateCamera();
     void updateTrack();
     void rebuildFilter();
@@ -99,6 +109,7 @@ class Globe : public QQuickItem {
     };
     std::vector<Hit> hits;
     QRectF labelBox;
+    std::vector<std::pair<QRectF, int>> captions;
     QString message, root, cache, source;
     QStringList groups = {"精选", "全部", "空间站", "导航", "气象", "对地观测", "科学", "通信", "其他"};
     QVariantList list, passes;

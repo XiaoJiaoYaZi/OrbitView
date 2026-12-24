@@ -24,13 +24,17 @@ ApplicationWindow {
     property int mask: 31
     property int category: 0
     property int savedLayers: 31
+    property bool savedOverview: true
     property int catalogRevision: 0
     function soloStarlink() {
         if (mask === 32) {
             mask = savedLayers;
+            globe.frameView(savedOverview);
             quickKind = -1;
         } else {
             savedLayers = mask;
+            savedOverview = globe.overview;
+            globe.frameView(false);
             mask = 32;
             quickKind = 5;
             flybys = false;
@@ -594,6 +598,47 @@ ApplicationWindow {
                 ]
             })
         }
+        Item {
+            anchors.fill: globe
+            clip: true
+            visible: (win.mask & 30) !== 0 && globe.overview
+            opacity: Math.min(1, Math.max(0, (2 - globe.viewZoom) * 2))
+            Repeater {
+                model: [
+                    {
+                        km: 384400,
+                        title: "地月平均距离  ·  38.44 万公里"
+                    },
+                    {
+                        km: 10000000,
+                        title: "1,000 万公里"
+                    },
+                    {
+                        km: 149597870.7,
+                        title: "1 AU  ·  约 1.5 亿公里"
+                    }
+                ]
+                delegate: Rectangle {
+                    required property var modelData
+                    anchors.centerIn: parent
+                    width: 2 * Math.min(parent.width, parent.height) * globe.viewZoom * globe.distanceScale(modelData.km)
+                    height: width
+                    radius: width / 2
+                    color: "transparent"
+                    border.color: "#544b6280"
+                    antialiasing: true
+                    Caption {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.bottom
+                        anchors.topMargin: 4
+                        text: modelData.title
+                        color: "#7790ac"
+                        font.pixelSize: 11
+                        visible: parent.height / 2 + 62 < globe.height / 2
+                    }
+                }
+            }
+        }
         Globe {
             id: globe
             earthMap: baseMap
@@ -744,6 +789,25 @@ ApplicationWindow {
                 y: 2
             }
         }
+        Row {
+            anchors.top: parent.top
+            anchors.topMargin: 56
+            anchors.right: parent.right
+            anchors.rightMargin: 24
+            spacing: 6
+            ToolKey {
+                objectName: "overview"
+                text: "天体总览"
+                active: globe.overview
+                onClicked: globe.frameView(true)
+            }
+            ToolKey {
+                objectName: "closeup"
+                text: "卫星近景"
+                active: !globe.overview
+                onClicked: globe.frameView(false)
+            }
+        }
         Column {
             anchors.right: parent.right
             anchors.rightMargin: 20
@@ -786,7 +850,7 @@ ApplicationWindow {
             anchors.leftMargin: 24
             anchors.bottom: globe.bottom
             anchors.bottomMargin: 14
-            text: (actual ? "卫星真实高度" : "卫星压缩高度") + "   ·   天体距离与大小为示意" + (info.idx !== undefined ? "   ·   轨迹  +60 min" : "")
+            text: (actual ? "卫星真实高度" : "卫星压缩高度") + (globe.overview ? "   ·   天体距离压缩示意" : ((mask & 30) ? "   ·   缩小可见远处天体" : "")) + (info.idx !== undefined ? "   ·   轨迹  +60 min" : "")
         }
         Caption {
             visible: scene.width > 800

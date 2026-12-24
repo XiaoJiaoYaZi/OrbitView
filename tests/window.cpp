@@ -55,6 +55,7 @@ class WindowTest : public QObject {
             g->filter(scene.group, scene.mask);
             if (scene.mask & 1)
                 g->select(g->search("25544").first().toMap()["idx"].toInt(), false);
+            g->frameView(scene.mask != 32 && scene.group != 1);
             g->magnify(scene.zoom);
             if (qEnvironmentVariableIsSet("ORBITVIEW_PLAY"))
                 g->play(qMax(1, qEnvironmentVariableIntValue("ORBITVIEW_PLAY")));
@@ -102,6 +103,21 @@ class WindowTest : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(g->earthMap()->isLoaded() && g->earthMap()->renderedFrames() > 0, 15000);
         g->freeze(1798124400);
         QTest::qWait(200);
+        const double shortEdge = std::min(g->width(), g->height());
+        QVERIFY(g->overview());
+        // Measure the hit centres from the actual submitted scene, including after rotation.
+        for (int index = 0; index < g->catalog().size(); ++index) {
+            g->select(index, false);
+            const double expectedMin = index == 1 ? .16 : .30;
+            QVERIFY(g->selectedRadius() >= expectedMin * shortEdge);
+            QVERIFY(g->selectedRadius() < .45 * shortEdge);
+        }
+        g->select(-1);
+        click("closeup");
+        QVERIFY(!g->overview());
+        QCOMPARE(g->radiusScale(), .302);
+        click("overview");
+        QVERIFY(g->overview());
         // A moving shader must still repaint when there is no overlay node.
         click("toggle0");
         QCOMPARE(g->filteredCount(), 0);
@@ -142,19 +158,23 @@ class WindowTest : public QObject {
         click("toggle5");
         QCOMPARE(g->filteredCount(), basic);
         QVERIFY(g->detail().isEmpty());
+        click("overview");
         click("soloStarlink");
         QCOMPARE(win->property("mask").toInt(), 32);
         QCOMPARE(g->filteredCount(), g->starlinkCount());
+        QVERIFY(!g->overview());
         click("link0");
         QTest::qWait(220);
         QVERIFY(win->grabWindow().save("starlink.png"));
         click("soloStarlink");
+        QVERIFY(g->overview());
         QCOMPARE(g->filteredCount(), basic);
         QCOMPARE(win->property("mask").toInt(), 31);
         click("search");
         for (auto key : {Qt::Key_4, Qt::Key_4, Qt::Key_7, Qt::Key_1, Qt::Key_4, Qt::Key_Return})
             QTest::keyClick(win, key);
         QTRY_COMPARE(g->detail()["code"].toString(), QString("44714"));
+        QVERIFY(!g->overview());
         QCOMPARE(win->property("category").toInt(), 0);
         QCOMPARE(win->property("mask").toInt(), 63);
         click("allLayers");
@@ -165,6 +185,9 @@ class WindowTest : public QObject {
         for (int k = 1; k <= 4; k++) {
             click("layer" + QString::number(k), .3);
             QCOMPARE(g->detail()["kind"].toInt(), k);
+            QVERIFY(g->overview());
+            QTRY_VERIFY(g->selectedRadius() > shortEdge * (k == 2 ? .16 : .30));
+            QVERIFY(g->verifyPick());
             click("toggle" + QString::number(k));
             QTRY_VERIFY(g->detail().isEmpty());
             click("toggle" + QString::number(k));
@@ -181,6 +204,10 @@ class WindowTest : public QObject {
         QCOMPARE(g->clock()["rate"].toInt(), 0);
         QTest::qWait(100);
         QVERIFY(win->grabWindow().save("comet.png"));
+        QVERIFY(g->selectedRadius() > .41 * shortEdge);
+        g->pan(160, 30);
+        QVERIFY(!win->grabWindow().isNull());
+        QVERIFY(g->selectedRadius() > .41 * shortEdge);
         click("search");
         for (auto key : {Qt::Key_1, Qt::Key_0, Qt::Key_1, Qt::Key_7, Qt::Key_7, Qt::Key_8, Qt::Key_Return})
             QTest::keyClick(win, key);

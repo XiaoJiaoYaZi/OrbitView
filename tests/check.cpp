@@ -68,6 +68,25 @@ class Check : public QObject {
         QCOMPARE(qAlpha(header.pixel(53, 1)), 0);
         QVERIFY(QMapNativeOrbitalCamera(0, 0, {}, 0, false).frameHeader({1, 0, 0}).isNull());
     }
+    void distances() {
+        Globe g;
+        g.freeze(1798124400);
+        QVERIFY(g.radiusScale() < .05);
+        QCOMPARE(g.distanceScale(384400), .185);
+        QCOMPARE(g.distanceScale(sky::au), .36);
+        double previous = 0;
+        for (double km = 10000; km < 50 * sky::au; km *= 1.05) {
+            const double r = g.distanceScale(km);
+            QVERIFY(r > previous && r < .45);
+            previous = r;
+        }
+        g.trueScale(true);
+        QCOMPARE(g.viewZoom(), 1.);
+        g.frameView(false);
+        QCOMPARE(g.radiusScale(), .12);
+        g.select(1);
+        QVERIFY(g.overview());
+    }
     void controls() {
         qputenv("MAPNATIVE_OFFLINE", "1");
         Globe g;

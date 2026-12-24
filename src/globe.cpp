@@ -171,6 +171,7 @@ void Globe::load(Fleet fleet) {
     rebuildFilter();
     hits.clear();
     labelBox = {};
+    captions.clear();
     updateFrame();
     emit filtersChanged();
     emit catalogChanged();
@@ -333,15 +334,9 @@ void Globe::updateFrame() {
         tracking = false;
     }
     updateTrack();
-    if (tracking && selected >= 0) {
-        lon = positions[selected].lon();
-        lat = positions[selected].lat();
-        updateCamera();
-    } else {
-        syncEarth();
-        if (!visibleIndices.empty())
-            update();
-    }
+    if (tracking && selected >= 0)
+        aimAtSelection();
+    updateCamera();
     emit changed();
 }
 int Globe::filteredCount() const {
@@ -368,6 +363,7 @@ void Globe::rebuildFilter() {
     }
     hits.clear();
     labelBox = {};
+    captions.clear();
     update(); // Drop the previous scene node even when every layer is now hidden.
 }
 void Globe::filter(int g, int mask) {
@@ -387,19 +383,39 @@ void Globe::select(int j, bool center) {
     selected = j;
     tracking = false;
     if (j >= 0) {
-        auto p = positions[j] = objects[j].at(start + offset);
+        positions[j] = objects[j].at(start + offset);
         if (center) {
-            lon = p.lon();
-            lat = p.lat();
-            zoom = 1;
+            aimAtSelection();
+            setZoom(j < naturalCount ? 1. : closeZoom);
         }
     }
     updateTrack();
     emit changed();
     updateCamera();
 }
+void Globe::aimAtSelection() {
+    const auto &p = positions[selected];
+    // Aim across the line of sight for distant bodies so their bearing remains defined.
+    const bool distant = selected < naturalCount;
+    lon = std::remainder(p.lon() - (distant ? 90. : 0.), 360.);
+    lat = distant ? 0. : p.lat();
+}
+void Globe::setZoom(double value) {
+    if (zoom != value) {
+        zoom = value;
+        emit viewZoomChanged();
+    }
+}
+void Globe::frameView(bool wide) {
+    setZoom(wide ? 1. : closeZoom);
+    if (tracking && wide != (selected < naturalCount)) {
+        tracking = false;
+        emit changed();
+    }
+    updateCamera();
+}
 void Globe::reset() {
-    zoom = 1;
+    setZoom(layers && !(layers & 30) ? closeZoom : 1.);
     tracking = false;
     lon = std::remainder(positions[0].lon() + 65, 360.);
     lat = 19;
@@ -410,6 +426,8 @@ void Globe::follow() {
     if (selected < 0)
         return;
     tracking = !tracking;
+    if (tracking)
+        setZoom(selected < naturalCount ? 1. : closeZoom);
     updateFrame();
 }
 void Globe::pan(double x, double y) {
@@ -417,17 +435,23 @@ void Globe::pan(double x, double y) {
         tracking = false;
         emit changed();
     }
-    lon = std::remainder(lon - x * .26 / zoom, 360.);
-    lat = qBound(-90., lat + y * .26 / zoom, 90.);
+    const double speed = .26 / std::max(1., zoom / closeZoom);
+    lon = std::remainder(lon - x * speed, 360.);
+    lat = qBound(-90., lat + y * speed, 90.);
     updateCamera();
 }
 void Globe::magnify(double f) {
-    zoom = qBound(.3, zoom * f, 5.);
+    setZoom(qBound(.65, zoom * f, 5. * closeZoom));
     updateCamera();
 }
 void Globe::pick(double x, double y) {
     if (labelBox.contains({x, y}))
         return;
+    for (const auto &[area, index] : captions)
+        if (area.contains({x, y})) {
+            select(index, false);
+            return;
+        }
     double best = 12;
     int id = -1;
     for (auto &hit : hits) {
@@ -438,6 +462,12 @@ void Globe::pick(double x, double y) {
         }
     }
     select(id, false);
+}
+double Globe::selectedRadius() const {
+    for (const auto &hit : hits)
+        if (hit.index == selected)
+            return QLineF(hit.center, boundingRect().center()).length();
+    return -1;
 }
 bool Globe::verifyPick() {
     for (auto h : hits)

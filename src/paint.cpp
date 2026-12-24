@@ -18,10 +18,10 @@ void glow(QPainter &p, QPointF pt, double radius, QColor color) {
     p.drawEllipse(pt, radius, radius);
 }
 // Keep MapNative weather_constellations.cpp's legacy label, in Qt logical pixels.
-QRectF paintLabel(QPainter &p, QPointF pt, QString name, double w, double h, double gap) {
+QRectF paintLabel(QPainter &p, QPointF pt, QString name, double w, double h, double gap, bool secondary = false) {
     QFont font = p.font();
-    font.setPixelSize(13);
-    font.setBold(true);
+    font.setPixelSize(secondary ? 12 : 13);
+    font.setBold(!secondary);
     p.setFont(font);
     QFontMetrics fm(font, p.device());
     QRectF box(0, 0, fm.horizontalAdvance(name) + 14, fm.height() + 6);
@@ -31,9 +31,9 @@ QRectF paintLabel(QPainter &p, QPointF pt, QString name, double w, double h, dou
     box.moveLeft(qMax(1., box.left()));
     box.moveTop(qBound(1., pt.y() - box.height() / 2, qMax(1., h - box.height() - 1)));
     p.setBrush(QColor(4, 18, 31, 230));
-    p.setPen(QPen(QColor(109, 228, 255, 175), 1));
+    p.setPen(QPen(QColor(109, 228, 255, secondary ? 60 : 175), 1));
     p.drawRoundedRect(box, 5, 5);
-    p.setPen(Qt::white);
+    p.setPen(secondary ? QColor("#bdd6e8") : QColor(Qt::white));
     p.drawText(box, Qt::AlignCenter, name);
     return box;
 }
@@ -82,7 +82,9 @@ class Overlay : public QSGNode {
 
   public:
     QRectF label;
-    void prepare(QQuickWindow *window, const QString &name, const QImage &moon, double facing, bool showMoon) {
+    std::vector<QRectF> names;
+    void prepare(QQuickWindow *window, const QString &name, const QImage &moon, double facing, bool showMoon,
+                 const std::vector<Body> &objects, int count) {
         vertices.clear();
         int key = qRound(facing * 1000);
         if (texture && title == name && (!showMoon || phase == key))
@@ -167,6 +169,17 @@ class Overlay : public QSGNode {
         }
         if (!name.isEmpty())
             label = paintLabel(p, {4, 205}, name, atlasW, atlasH, 0).adjusted(-1, -1, 1, 1);
+        // Pack the fixed catalogue in the free right-hand strip of the legacy label atlas.
+        names.assign(count, {});
+        const double strip = moonTile.right() + 300 + 12; // Leave both moon orientations clear.
+        int top = 3;
+        for (int i = 0; i < count && top + 29 <= atlasH; ++i) {
+            if (objects[i].kind == Asteroid)
+                continue;
+            names[i] = paintLabel(p, {strip, double(top + 12)}, objects[i].name, atlasW, atlasH, 0, true)
+                           .adjusted(-1, -1, 1, 1);
+            top += 29;
+        }
         p.end();
         texture.reset(window->createTextureFromImage(tiles));
     }
@@ -205,16 +218,28 @@ class Overlay : public QSGNode {
     }
 };
 } // namespace
+// Fraction of the short edge at overview zoom. Continuous at both reference distances.
+double Globe::distanceScale(double km) const {
+    constexpr double lunar = 384400.;
+    if (km <= lunar)
+        return .185 * std::sqrt(std::max(0., km) / lunar);
+    if (km <= au)
+        return .185 + .175 * std::log(km / lunar) / std::log(au / lunar);
+    return .36 + .085 * std::tanh(std::log(km / au) / 2.);
+}
 QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     const double w = width(), h = height(), r = radiusScale() * std::min(w, h);
     hits.clear();
     labelBox = {};
+    captions.clear();
     if (r < 2 || visibleIndices.empty()) {
         delete old;
         return nullptr;
     }
     auto node = old ? static_cast<Overlay *>(old) : new Overlay;
-    const QMapNativeOrbitalCamera camera(lat, lon, size(), r, actual), space(lat, lon, size(), r, true);
+    const QMapNativeOrbitalCamera camera(lat, lon, size(), r, actual);
+    const auto center = boundingRect().center();
+    const double scale = std::min(w, h) * zoom;
     const auto east = camera.east(), north = camera.north();
     auto dot = [](QVector3D v, QVector3D u) { return double(QVector3D::dotProduct(v, u)); };
     auto project = [&](Position pos, Kind kind, QPointF &pt) {
@@ -222,19 +247,23 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             return false;
         if (kind == Satellite)
             return camera.project(pos.direction * float(pos.km), qMax(0., pos.km - earth), pt);
-        const double scale = kind == Moon ? 1.33 : kind == Sun ? 1.49 : 1.38 + .083 * log1p(pos.km / au);
-        return space.project(pos.direction * float(earth * scale), 0, pt);
+        // Distance diagram: retain the camera bearing without foreshortening the radius.
+        const QPointF axis(dot(pos.direction, east), -dot(pos.direction, north));
+        const double length = std::hypot(axis.x(), axis.y());
+        pt = center + (length > 1e-7 ? axis / length : QPointF(1, 0)) * (scale * distanceScale(pos.km));
+        return true;
     };
     auto solar = sun();
     node->prepare(window(), selected < 0 ? QString() : objects[selected].name, moon,
-                  -dot(solar, positions[1].direction), layers & (1 << Moon));
+                  -dot(solar, positions[1].direction), layers & (1 << Moon), objects, naturalCount);
     if (selected >= 0) {
         QPointF prev;
         bool prevOk = false;
         for (int j = 0; j < int(track.size()); ++j) {
             QPointF pt;
             bool ok = project(track[j], objects[selected].kind, pt);
-            if (ok && prevOk) {
+            // A track crossing the viewing axis changes bearing by 180 degrees.
+            if (ok && prevOk && (selected >= naturalCount || QLineF(pt, prev).length() < .06 * scale)) {
                 QPointF along = pt - prev;
                 QPointF side = QVector2D(-along.y(), along.x()).normalized().toPointF() * 2;
                 node->quad({pathTile.left() + j - .75, pathTile.top(), .5, 4}, prev - side, along, side * 2);
@@ -244,6 +273,7 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         }
     }
     const int level = group == 0 ? 0 : group == 1 ? 1 : 2;
+    std::vector<QRectF> tails;
     QPointF mark;
     bool found = false;
     for (int j : visibleIndices) {
@@ -258,7 +288,7 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             found = true;
         }
         if (kind == Satellite) {
-            const int density = styles[j] == 3 ? 1 : level;
+            const int density = overview() || styles[j] == 3 ? 1 : level;
             auto tile = satelliteTile(styles[j], density);
             // Dense groups only need a few pixels of the transparent tile.
             if (density && styles[j])
@@ -268,6 +298,7 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             auto tail = pos.direction * float(pos.km) - solar * float(positions[0].km);
             auto v = QVector2D(dot(tail, east), -dot(tail, north)).normalized().toPointF();
             QPointF side(-v.y(), v.x());
+            tails.push_back(QRectF(pt, pt + v * 30).normalized().adjusted(-3, -3, 3, 3));
             node->quad(cometTile, pt - v * 12 - side * 12, v * 48, side * 24);
         } else if (kind == Moon)
             node->sprite(moonTile.translated(dot(solar, east) < 0 ? 300 : 0, 0), pt);
@@ -279,11 +310,48 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         const double gap = (selected == 0 ? 22 : selected == 1 ? 15 : 9) + 4;
         labelBox = QRectF(QPointF(), node->label.size() - QSizeF(2, 2));
         labelBox.moveLeft(mark.x() + gap);
-        if (labelBox.right() > w)
+        if (labelBox.right() > w - 64)
             labelBox.moveRight(mark.x() - gap);
         labelBox.moveLeft(qMax(1., labelBox.left()));
         labelBox.moveTop(qBound(1., mark.y() - labelBox.height() / 2, qMax(1., h - labelBox.height() - 1)));
         node->sprite(node->label, labelBox.center());
+    }
+    if (overview()) {
+        // Reserve the controls, the distance readouts, and all visible natural markers.
+        std::vector<QRectF> occupied{{w - 320, 0, 320, 100}, {w - 62, h / 2 - 115, 62, 230}};
+        occupied.insert(occupied.end(), tails.begin(), tails.end());
+        if (selected >= 0) {
+            occupied.emplace_back(18, 18, 270, 200);
+            occupied.push_back(labelBox);
+        }
+        for (double km : {384400., 1.e7, au})
+            occupied.emplace_back(w / 2 - 90, h / 2 + scale * distanceScale(km), 180, 22);
+        for (auto it = hits.rbegin(); it != hits.rend() && it->index < naturalCount; ++it) {
+            const double pad = it->index == 0 ? 25 : it->index == 1 ? 16 : 9;
+            occupied.emplace_back(it->center - QPointF(pad, pad), QSizeF(2 * pad, 2 * pad));
+        }
+        const QRectF safe(8, 8, w - 16, h - 50);
+        for (auto it = hits.rbegin(); it != hits.rend() && it->index < naturalCount; ++it) {
+            const int i = it->index;
+            const auto tile = node->names[i];
+            if (i == selected || tile.isEmpty())
+                continue;
+            const double gap = i == 0 ? 32 : i == 1 ? 22 : 14;
+            const double dx = gap + tile.width() / 2, dy = gap + tile.height() / 2;
+            for (auto offset : {QPointF(dx, 0), QPointF(-dx, 0), QPointF(0, -dy), QPointF(0, dy), QPointF(dx, -dy),
+                                QPointF(-dx, -dy), QPointF(dx, dy), QPointF(-dx, dy)}) {
+                QRectF area({}, tile.size());
+                area.moveCenter(it->center + offset);
+                if (!safe.contains(area) || std::any_of(occupied.begin(), occupied.end(), [&](const QRectF &box) {
+                        return area.adjusted(-2, -2, 2, 2).intersects(box);
+                    }))
+                    continue;
+                node->sprite(tile, area.center());
+                captions.emplace_back(area, i);
+                occupied.push_back(area);
+                break;
+            }
+        }
     }
     node->submit();
     return node;
