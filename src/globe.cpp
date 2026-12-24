@@ -1,0 +1,397 @@
+#include "globe.h"
+#include <QCryptographicHash>
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkReply>
+#include <QSaveFile>
+#include <QStandardPaths>
+using namespace sky;
+namespace {
+const QByteArray url = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv";
+QString date(double t, QString format = "yyyy-MM-dd  HH:mm:ss") {
+    return QDateTime::fromSecsSinceEpoch(qint64(t), QTimeZone::UTC).toString(format);
+}
+QString num(double x, int digits = 0) {
+    return QLocale(QLocale::English).toString(x, 'f', digits);
+}
+bool recent(QString path, int seconds) {
+    QFileInfo f(path);
+    return f.isFile() && f.lastModified().secsTo(QDateTime::currentDateTimeUtc()) < seconds;
+}
+bool save(QString file, QByteArray bytes) {
+    QSaveFile f(file);
+    return f.open(QFile::WriteOnly) && f.write(bytes) == bytes.size() && f.commit();
+}
+} // namespace
+Globe::Globe()
+    : day(":/assets/day.jpg"), night(":/assets/lights-water.png"), stars(":/assets/stars.png"),
+      moon(":/assets/moon.jpg") {
+    day = day.convertToFormat(QImage::Format_RGB32);
+    night = night.convertToFormat(QImage::Format_RGB32);
+    offline = qgetenv("MAPNATIVE_OFFLINE") == "1" || QCoreApplication::arguments().contains("--offline");
+    auto db = qEnvironmentVariable("MAPNATIVE_CACHE_DB", qEnvironmentVariable("MAPBOX_CACHE_DB"));
+#ifdef Q_OS_WIN
+    if (db.isEmpty())
+        db = QDir::homePath() + "/AppData/LocalLow/MapboxGLNative/cache/maps.db";
+#endif
+    root = db.isEmpty() || db == ":memory:" ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+                                            : QFileInfo(db).absolutePath() + "/gfs-025";
+    cache = root + "/records/" + QCryptographicHash::hash(url + "|None|", QCryptographicHash::Sha256).toHex();
+    auto fleet = parse(read(":/assets/active.csv"));
+    const bool fixtures = qEnvironmentVariableIsSet("ORBITVIEW_FIXTURES");
+    auto saved = fixtures ? Fleet{} : parse(read(cache + ".record"));
+    if (saved.rows.size() > 1000 && saved.median >= fleet.median)
+        fleet = std::move(saved);
+    load(std::move(fleet));
+    reset();
+    loadPasses(read(":/assets/approaches.json"), "内置快照");
+    if (!fixtures)
+        loadPasses(read(root + "/orbit-approaches.json"),
+                   recent(root + "/orbit-approaches.json", 86400) ? "缓存" : "旧缓存");
+    setMessage(offline ? "离线目录" : "本地目录");
+    elapsed.start();
+    connect(&timer, &QTimer::timeout, this, [this] {
+        double dt = elapsed.restart() / 1000.;
+        if (!rate)
+            return;
+        offset = live && !replay ? QDateTime::currentMSecsSinceEpoch() / 1000. - start : offset + dt * rate;
+        if (offset >= 3600) {
+            if (live && !replay)
+                now();
+            else {
+                offset = 3600;
+                rate = 0;
+            }
+        }
+        updateFrame();
+    });
+    timer.start(125);
+    if (!offline) {
+        QTimer::singleShot(600, this, &Globe::refresh);
+        QTimer::singleShot(1300, this, &Globe::fetchPasses);
+        auto refreshTimer = new QTimer(this);
+        connect(refreshTimer, &QTimer::timeout, this, [this] {
+            refresh();
+            fetchPasses();
+        });
+        refreshTimer->start(7200000);
+    }
+}
+void Globe::load(Fleet fleet) {
+    bool initial = objects.empty();
+    auto previous = selected < 0 ? (initial ? QString("25544") : QString()) : objects[selected].id;
+    double oldTime = start + offset;
+    objects = bodies();
+    naturalCount = int(objects.size());
+    median = fleet.median;
+    auto current = QDateTime::currentSecsSinceEpoch();
+    replay = std::abs(current - median) > 3 * 86400;
+    start = replay ? median : current;
+    offset = 0;
+    if (!initial && !live && std::abs(oldTime - median) < 3 * 86400)
+        start = oldTime;
+    for (auto &b : fleet.rows)
+        if (std::abs(b.epoch - start) <= 3 * 86400 && b.at(start).km > 0)
+            objects.push_back(std::move(b));
+    positions.resize(objects.size());
+    list.clear();
+    for (int j = 0; j < naturalCount; ++j)
+        list << row(j);
+    selected = -1;
+    for (int j = 0; j < int(objects.size()); ++j)
+        if (objects[j].id == previous)
+            selected = j;
+    if (selected < 0)
+        tracking = false;
+    hits.clear();
+    labelBox = {};
+    updateFrame();
+    emit filtersChanged();
+    emit catalogChanged();
+}
+void Globe::refresh() {
+    if (offline || lock)
+        return;
+    // The bundled GP snapshot was retrieved 2026-12-24 15:03 UTC. Respect its 2 h window.
+    if (QDateTime::currentSecsSinceEpoch() < 1798131780 || recent(cache + ".record", 7200)) {
+        setMessage("目录已缓存");
+        return;
+    }
+    if (recent(cache + ".attempt", 7200) || recent(root + "/celestrak-http-error.txt", 900)) {
+        setMessage("稍后再试 · 使用本地目录");
+        return;
+    }
+    QDir().mkpath(root + "/records");
+    lock = std::make_unique<QLockFile>(root + "/spacecraft.lock");
+    if (!lock->tryLock() || !save(cache + ".attempt", {})) {
+        lock.reset();
+        setMessage("缓存忙 · 使用本地目录");
+        return;
+    }
+    setMessage("正在更新目录…");
+    QNetworkRequest request{QUrl(QString::fromLatin1(url))};
+    request.setTransferTimeout(30000);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    auto reply = network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        auto data = reply->readAll();
+        auto f = parse(data);
+        if (reply->error() != QNetworkReply::NoError ||
+            reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200 || f.rows.size() < 1000 ||
+            f.median < median || f.median > QDateTime::currentSecsSinceEpoch() + 86400) {
+            setMessage("更新失败 · 保留本地目录");
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() >= 400)
+                save(root + "/celestrak-http-error.txt", "GP HTTP error");
+        } else {
+            bool ok = save(cache + ".record", data);
+            if (f.median > median)
+                load(std::move(f));
+            setMessage(ok ? "目录已更新" : "已更新 · 未写入缓存");
+        }
+        lock.reset();
+    });
+}
+bool Globe::loadPasses(QByteArray data, QString origin) {
+    auto doc = QJsonDocument::fromJson(data).object();
+    auto fields = doc["fields"].toArray();
+    if (doc["signature"].toObject()["version"] != "1.5" || fields.size() < 8 || fields[0] != "des" ||
+        fields[2] != "jd" || fields[4] != "dist" || fields[7] != "v_rel")
+        return false;
+    QVariantList next;
+    for (auto r : doc["data"].toArray()) {
+        auto a = r.toArray();
+        if (a.size() < 8)
+            continue;
+        // JPL CAD publishes Julian Ephemeris Days (TDB). UTC offset near 2026.
+        auto t = (a[2].toString().toDouble() - 2440587.5) * 86400. - 69.184;
+        double km = a[4].toString().toDouble() * au;
+        if (!std::isfinite(t) || t < 0 || !(km > 0) || !std::isfinite(km))
+            continue;
+        next << QVariantMap{{"name", a[0].toString()},
+                            {"date", date(t, "yyyy-MM-dd HH:mm")},
+                            {"distance", num(km / 384400, 2) + " LD"},
+                            {"speed", num(a[7].toString().toDouble(), 1) + " km/s"}};
+    }
+    if (next.empty() || next.size() != doc["data"].toArray().size())
+        return false;
+    passes = std::move(next);
+    source = origin;
+    emit approachesChanged();
+    return true;
+}
+void Globe::fetchPasses() {
+    QString path = root + "/orbit-approaches.json";
+    if (source != "内置快照" && recent(path, 86400))
+        return;
+    QDir().mkpath(root);
+    QNetworkRequest req(
+        QUrl("https://ssd-api.jpl.nasa.gov/cad.api?date-min=now&date-max=%2B30&dist-max=0.05&sort=date"));
+    req.setTransferTimeout(15000);
+    auto r = network.get(req);
+    connect(r, &QNetworkReply::finished, this, [this, r, path] {
+        r->deleteLater();
+        if (r->error() != QNetworkReply::NoError) {
+            qWarning() << "JPL CAD" << r->errorString();
+            return;
+        }
+        auto bytes = r->readAll();
+        if (loadPasses(bytes, "已更新"))
+            save(path, bytes);
+    });
+}
+QVariantMap Globe::row(int j) const {
+    auto &o = objects[j];
+    return {{"idx", j}, {"name", o.name}, {"code", o.id}, {"kind", int(o.kind)}, {"group", o.group}};
+}
+QVariantList Globe::search(QString query) const {
+    auto q = query.trimmed();
+    QVariantList matches;
+    if (q.isEmpty())
+        return matches;
+    for (int j = 0; j < int(objects.size()); ++j) {
+        auto &o = objects[j];
+        if (o.id.compare(q, Qt::CaseInsensitive) == 0 || o.name.compare(q, Qt::CaseInsensitive) == 0)
+            matches.prepend(row(j));
+        else if (matches.size() < 40 && (o.name.contains(q, Qt::CaseInsensitive) ||
+                                         o.id.contains(q, Qt::CaseInsensitive) || o.group.contains(q)))
+            matches << row(j);
+    }
+    return matches;
+}
+bool Globe::enabled(int j) const {
+    auto &o = objects[j];
+    if (!(layers & (1 << o.kind)))
+        return false;
+    if (o.kind != Satellite || group == 1)
+        return true;
+    if (group == 0)
+        return o.group == "空间站" || o.group == "气象" || o.group == "导航" || o.group == "科学";
+    return o.group == groups[group];
+}
+void Globe::updateFrame() {
+    for (int j = 0; j < int(objects.size()); ++j)
+        if (j == selected || j == 0 || enabled(j))
+            positions[j] = objects[j].at(start + offset);
+    if (selected >= 0 && positions[selected].km <= 0) {
+        selected = -1;
+        tracking = false;
+    }
+    if (tracking && selected >= 0) {
+        lon = positions[selected].lon();
+        lat = positions[selected].lat();
+    }
+    emit changed();
+    update();
+}
+int Globe::filteredCount() const {
+    int n = 0;
+    for (int j = naturalCount; j < int(objects.size()); ++j)
+        n += enabled(j);
+    return n;
+}
+void Globe::filter(int g, int mask) {
+    group = qBound(0, g, int(groups.size() - 1));
+    layers = mask;
+    emit filtersChanged();
+    if (selected >= 0 && !enabled(selected)) {
+        selected = -1;
+        tracking = false;
+    }
+    updateFrame();
+}
+void Globe::select(int j, bool center) {
+    if (j >= int(objects.size()) || j < -1)
+        return;
+    selected = j;
+    tracking = false;
+    if (j >= 0) {
+        auto p = positions[j] = objects[j].at(start + offset);
+        if (center) {
+            lon = p.lon();
+            lat = p.lat();
+            zoom = 1;
+        }
+    }
+    emit changed();
+    update();
+}
+void Globe::reset() {
+    zoom = 1;
+    tracking = false;
+    lon = std::remainder(positions[0].lon() + 65, 360.);
+    lat = 19;
+    emit changed();
+    update();
+}
+void Globe::follow() {
+    if (selected < 0)
+        return;
+    tracking = !tracking;
+    updateFrame();
+}
+void Globe::pan(double x, double y) {
+    tracking = false;
+    lon = std::remainder(lon - x * .26 / zoom, 360.);
+    lat = qBound(-90., lat + y * .26 / zoom, 90.);
+    emit changed();
+    update();
+}
+void Globe::magnify(double f) {
+    zoom = qBound(.3, zoom * f, 5.);
+    update();
+}
+void Globe::pick(double x, double y) {
+    if (labelBox.contains({x, y}))
+        return;
+    double best = 12;
+    int id = -1;
+    for (auto &hit : hits) {
+        double d = QLineF(hit.center, {x, y}).length();
+        if (d < best) {
+            id = hit.index;
+            best = d;
+        }
+    }
+    select(id, false);
+}
+bool Globe::verifyPick() {
+    for (auto h : hits)
+        if (h.index == selected) {
+            auto was = selected;
+            select(-1);
+            pick(h.center.x(), h.center.y());
+            return selected == was;
+        }
+    return false;
+}
+void Globe::play(int r) {
+    if (offset >= 3600 && r)
+        offset = 0;
+    rate = r;
+    live = false;
+    elapsed.restart();
+    updateFrame();
+}
+void Globe::seek(double t) {
+    offset = qBound(0., t, 3600.);
+    play(0);
+}
+void Globe::now() {
+    start = replay ? median : QDateTime::currentSecsSinceEpoch();
+    offset = 0;
+    play(1);
+    live = true;
+    emit changed();
+}
+QVariantMap Globe::clock() const {
+    return {{"stamp", date(start + offset)},
+            {"epoch", date(median, "MM-dd HH:mm")},
+            {"offset", offset},
+            {"rate", rate},
+            {"live", live && !replay},
+            {"replay", replay},
+            {"following", tracking}};
+}
+QVariantMap Globe::detail() const {
+    if (selected < 0)
+        return {};
+    auto o = row(selected);
+    auto &b = objects[selected];
+    auto p = positions[selected];
+    QString left, right, lv, rv;
+    double latitude = p.lat();
+    if (b.kind == Satellite) {
+        left = "轨道高度";
+        right = "轨道速度";
+        constexpr double a = 6378.137, e2 = .00669437999014;
+        double z = p.direction.z() * p.km, r = std::hypot(p.direction.x(), p.direction.y()) * p.km;
+        double phi = atan2(z, r);
+        for (int i = 0; i < 6; i++)
+            phi = atan2(z + e2 * a * sin(phi) / sqrt(1 - e2 * sin(phi) * sin(phi)), r);
+        latitude = phi / rad;
+        lv = num(r * cos(phi) + z * sin(phi) - a * sqrt(1 - e2 * sin(phi) * sin(phi)), 1) + " km";
+        rv = num(p.speed, 2) + " km/s";
+    } else {
+        left = "距地心";
+        lv = p.km > 1e6 ? num(p.km / au, 4) + " AU" : num(p.km) + " km";
+        if (b.kind == Moon) {
+            right = "月面照明";
+            rv = num(50 * (1 - QVector3D::dotProduct(p.direction, positions[0].direction)), 1) + "%";
+        } else if (b.kind == Sun) {
+            right = "直射纬度";
+            rv = num(std::abs(p.lat()), 2) + (p.lat() < 0 ? "° S" : "° N");
+        } else {
+            right = "距太阳";
+            rv = num(p.solarAu, 4) + " AU";
+        }
+    }
+    o.insert("left", left);
+    o.insert("right", right);
+    o.insert("lv", lv);
+    o.insert("rv", rv);
+    o.insert("location", num(std::abs(latitude), 2) + (latitude < 0 ? "° S    " : "° N    ") +
+                             num(std::abs(p.lon()), 2) + (p.lon() < 0 ? "° W" : "° E"));
+    return o;
+}

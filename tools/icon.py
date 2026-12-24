@@ -1,0 +1,10 @@
+from PIL import Image, ImageDraw
+im = Image.new('RGBA',(512,512)); d=ImageDraw.Draw(im)
+d.rounded_rectangle((12,12,500,500),radius=116,fill='#09182b')
+d.ellipse((113,113,399,399),outline='#69edd0',width=29)
+ring = Image.new('RGBA',im.size); r = ImageDraw.Draw(ring)
+r.ellipse((15,192,497,320),outline='#0a1626',width=39)
+r.ellipse((15,192,497,320),outline='#69edd0',width=20)
+im.alpha_composite(ring.rotate(33,resample=Image.Resampling.BICUBIC))
+d.ellipse((382,98,446,162),fill='#ffcb72',outline='#09182b',width=8)
+im.save('assets/orbit.ico',sizes=[(x,x) for x in (16,24,32,48,64,128,256)])

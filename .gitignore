@@ -1,0 +1,5 @@
+/build*/
+/dist/
+*.user
+__pycache__/
+/OrbitView-Windows-x64.zip

@@ -1,0 +1,97 @@
+#pragma once
+#include "sky.h"
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QImage>
+#include <QLockFile>
+#include <QNetworkAccessManager>
+#include <QQuickPaintedItem>
+#include <QTimeZone>
+#include <QTimer>
+
+class Globe : public QQuickPaintedItem {
+    Q_OBJECT
+    Q_PROPERTY(QVariantMap detail READ detail NOTIFY changed)
+    Q_PROPERTY(QVariantMap clock READ clock NOTIFY changed)
+    Q_PROPERTY(QVariantList catalog READ catalog NOTIFY catalogChanged)
+    Q_PROPERTY(QString passSource READ passSource NOTIFY approachesChanged)
+    Q_PROPERTY(QVariantList approaches READ approaches NOTIFY approachesChanged)
+    Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(int filteredCount READ filteredCount NOTIFY filtersChanged)
+    Q_PROPERTY(int count READ count NOTIFY catalogChanged)
+  public:
+    Globe();
+    void paint(QPainter *) override;
+    QVariantMap detail() const;
+    QVariantMap clock() const;
+    QVariantList catalog() const { return list; }
+    QVariantList approaches() const { return passes; }
+    QString passSource() const { return source; }
+    QString status() const { return message; }
+    int filteredCount() const;
+    int count() const { return int(objects.size()) - naturalCount; }
+    Q_INVOKABLE void select(int index, bool center = true);
+    Q_INVOKABLE void filter(int group, int layers);
+    Q_INVOKABLE QVariantList search(QString text) const;
+    Q_INVOKABLE void pan(double dx, double dy);
+    Q_INVOKABLE void magnify(double factor);
+    Q_INVOKABLE void reset();
+    Q_INVOKABLE void pick(double x, double y);
+    Q_INVOKABLE void follow();
+    Q_INVOKABLE void play(int rate);
+    Q_INVOKABLE void seek(double time);
+    Q_INVOKABLE void now();
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void trueScale(bool value) {
+        actual = value;
+        zoom = 1;
+        update();
+    }
+    void freeze(double t) {
+        start = t;
+        replay = false;
+        seek(0);
+        reset();
+    }
+    bool verifyPick();
+  signals:
+    void filtersChanged();
+    void changed();
+    void catalogChanged();
+    void approachesChanged();
+    void statusChanged();
+
+  private:
+    void load(sky::Fleet fleet);
+    void updateFrame();
+    void setMessage(QString s) {
+        message = s;
+        emit statusChanged();
+    }
+    bool loadPasses(QByteArray data, QString origin);
+    void fetchPasses();
+    void earthImage(int radius, QVector3D sun, QVector3D east, QVector3D north, QVector3D eye);
+    QVariantMap row(int i) const;
+    bool enabled(int i) const;
+    std::vector<sky::Body> objects;
+    std::vector<sky::Position> positions;
+    struct Hit {
+        QPointF center;
+        int index;
+    };
+    std::vector<Hit> hits;
+    QRectF labelBox;
+    QString message, root, cache, source;
+    QStringList groups = {"精选", "全部", "空间站", "星链", "导航", "气象", "对地观测", "科学", "通信", "其他"};
+    QVariantList list, passes;
+    QImage day, night, stars, moon, earthDisc;
+    QVector3D cachedAxis, cachedSun;
+    double start = 0, offset = 0, median = 0, lon = 0, lat = 0, zoom = 1;
+    int naturalCount = 0;
+    int rate = 1, selected = -1, layers = 31, group = 0;
+    bool tracking = false, actual = false, replay = false, offline = false, live = true;
+    QElapsedTimer elapsed;
+    QTimer timer;
+    QNetworkAccessManager network;
+    std::unique_ptr<QLockFile> lock;
+};
