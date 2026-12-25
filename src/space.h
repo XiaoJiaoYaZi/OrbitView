@@ -2,7 +2,11 @@
 #include "sky.h"
 #include <QImage>
 #include <QSGGeometryNode>
+#include <QSGTextureMaterial>
 #include <QSGVertexColorMaterial>
+#include <memory>
+
+class QQuickWindow;
 
 namespace space {
 struct View {
@@ -35,9 +39,21 @@ class Sphere final : public QSGGeometryNode {
     void project(const View &view, QPointF center, double radius, double depth, QVector3D light,
                  QVector3D direction, double utc);
 };
-struct Star {
-    QVector3D direction;
-    int style;
+
+// The native globe is drawn first. Limit the sky to the area outside its limb.
+class Galaxy final : public QSGClipNode {
+    static constexpr int segments = 256, cells = 96, stride = cells + 1, faceSize = stride * stride;
+    QSGGeometry ring{QSGGeometry::defaultAttributes_Point2D(), 2 * (segments + 1)};
+    QSGGeometry mesh{QSGGeometry::defaultAttributes_TexturedPoint2D(), 6 * faceSize, 36 * cells *cells};
+    std::unique_ptr<QSGTexture> texture;
+    QSGTextureMaterial material;
+    QSGGeometryNode skyNode;
+    std::vector<QVector3D> directions;
+    QPointF lastCenter;
+    double lastRadius = 0;
+
+  public:
+    explicit Galaxy(QQuickWindow *window);
+    void project(const View &equatorial, double focal);
 };
-const std::vector<Star> &starField();
 } // namespace space

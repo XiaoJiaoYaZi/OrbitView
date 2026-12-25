@@ -11,7 +11,7 @@ Windows x64 原生桌面应用，界面使用 Qt Quick / QML，轨道计算与�
 - 点「星链」打开独立目录并定位首颗，右侧开关独立控制显隐。「只看星链」暂时关闭其他图层，点「恢复」返回之前的组合。搜索星链名称或 NORAD 编号可直接定位，不会改变其他卫星分类。双击同目录的 `Starlink.cmd` 或运行 `OrbitView.exe --starlink` 直接进入星链视图。
 - 拖动旋转，快速松手后会顺着原方向逐渐减速。停住再放手可直接停止，重新按下会即时截停。滚轮和加减按钮连续缩放，搜索、列表定位、跟随、视角复位、近景和总览切换使用 FlyTo 动画。单击目标显示旧版随动标签和详情，点「跟随」锁定，拖动解除。Esc 取消选择，Ctrl+F 搜索，空格播放或暂停。工具栏可重置视角、定位和切换卫星真实高度。地球会遮住背面的卫星。
 - 时间轴覆盖从起点开始的一小时，拖动暂停。点击倍率切换 1、10、60 和 300 倍。选中卫星的青线表示未来一小时在地固坐标中的轨迹。
-- 「小天体轨迹」默认开启。青绿色对应彗星，橙色对应小行星。虚线表示过去，实线表示未来，均由内置轨道根数推算。默认前后各 180 天。点右上角「±180 天」可依次切换到 365 天、60 天，再回到 180 天。选中目标时高亮对应轨迹。左右拖动时星空和三条黄道面参考圈一同转动。天体位于地球背面且被地球遮挡时不可直接点选，可通过左侧列表定位。
+- 「小天体轨迹」默认开启。青绿色对应彗星，橙色对应小行星。虚线表示过去，实线表示未来，均由内置轨道根数推算。默认前后各 180 天。点右上角「±180 天」可依次切换到 365 天、60 天，再回到 180 天。选中目标时高亮对应轨迹。拖动时银河全景和三条黄道面参考圈一同转动。关闭全部目标仍可看到银河和地球。天体位于地球背面且被地球遮挡时不可直接点选，可通过左侧列表定位。
 - 日月与小天体先按地心距离压缩，再通过 MapNative 的相机基向量做三维正交投影。地月平均距离以内用平方根压缩，至 1 AU 之间用对数压缩，更远处的三维半径逐渐趋于总览短边的 44.5%。转到视线方向时，投影会缩短。球体大小与距离为示意，详情中列出估算距离。卫星真实高度设置仅作用于卫星图层。AU 为天文单位，LD 取 384,400 km。
 - 「近地掠过」显示 JPL 的独立事件表，包含日期、名义距离和相对速度。与总览里可点选的 24 颗小行星分开。该表使用 UTC，离线快照时间范围为 2026-12-24 至 2027-01-23。数据不可用时保留上次结果，请核对行内日期。
 
@@ -19,7 +19,7 @@ Windows x64 原生桌面应用，界面使用 Qt Quick / QML，轨道计算与�
 
 - [CelesTrak active GP CSV](https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv) 快照取于 2026-12-24。SGP4 使用 WGS72 和 UTC 近似 UT1，忽略极移，高度按 WGS84 估算。卫星位置是根数推演，不含实时遥测。中值历元偏离系统时刻超过三天时回到该历元并显示历史回放。剔除偏离起点超过三天或无法推演的卫星。
 - 遵循 [CelesTrak 使用约定](https://celestrak.org/usage-policy.php)，卫星目录至少间隔两小时更新，使用共享记录、锁和失败退避。默认缓存位于 `%USERPROFILE%\AppData\LocalLow\MapboxGLNative\cache\gfs-025`。也可设置 `MAPNATIVE_CACHE_DB` 指向原应用的地图数据库路径，仅读写同目录下的 `gfs-025`。`MAPNATIVE_OFFLINE=1` 禁止网络请求。
-- 太阳使用近似黄经与恒星时，月亮采用截断月球级数。日月均使用球面三角网格，月面使用 LROC 纹理并近似同步自转，按月球指向太阳的方向计算受光。详情卡的百分比是从地球所见的亮面，绕场景旋转时相机所见亮面会改变。隐藏太阳仍保留地球和月球的光照。太阳表面纹理与背景星空由程序生成，供视觉定位，未使用观测星表。经纬度对应地心方向，卫星详情使用星下点大地纬度。
+- 太阳使用近似黄经与恒星时，月亮采用截断月球级数。日月均使用球面三角网格，月面使用 LROC 纹理并近似同步自转，按月球指向太阳的方向计算受光。详情卡的百分比是从地球所见的亮面，绕场景旋转时相机所见亮面会改变。隐藏太阳仍保留地球和月球的光照。太阳表面纹理由程序生成。银河背景按恒星时和观察方向投影，亮度、色调与缩放为显示效果调整，仅作视觉参考。经纬度对应地心方向，卫星详情使用星下点大地纬度。
 - 24 颗彗星来自 [MPC CometEls](https://minorplanetcenter.net/iau/MPCORB/CometEls.txt)，24 颗小行星中 6 颗来自 [NASA/JPL SBDB](https://ssd-api.jpl.nasa.gov/doc/sbdb.html)，18 颗来自 [MPC NEA](https://minorplanetcenter.net/iau/MPCORB/NEA.txt)。2026-12-24 获取的轨道参数和历元见 `assets/bodies.json`。轨迹每 12 小时采样一次，消去各采样时刻的地球自转，再按当前相机和恒星时投影。以一小时时间轴的起点为中心缓存前后各 365 天的采样，拖动和切换时长复用缓存，当前位置单独更新。轨迹表示以地心为参考的近似运动，远距离目标在这段时间可能只移动几个像素。采用两体椭圆或双曲线近似，未考虑行星摄动、光行时和彗星喷气。彗尾只表示背向太阳的方向。适合展示，不能用于精密观测或风险评估。小天体轨道根数随版本更新。维护者可在干净构建目录下用 Python 3 和 curl 执行 `python tools/catalog.py` 重建。
 - [JPL CAD](https://ssd-api.jpl.nasa.gov/doc/cad.html) 联网时查询未来 30 天内距地球不超过 0.05 AU 的近地天体，成功缓存后一天内复用。TDB 转 UTC 采用 2026 年附近的 69.184 秒近似。
 - QML `MapItem` 使用 `libqmapnative.dll` 内的卫星专题地球与昼夜着色器。`QMapNativeOrbitalCamera` 调用引擎的 `OrbitalCamera` 做投影和背面遮挡，地表图集只在样式加载时安装，相机变化只更新 54 × 2 的参数图。卫星、天体、轨迹与旧版 QPainter 标签由 Qt Quick 批量合成。普通播放每 125 毫秒更新位置，加速播放每 16 毫秒更新位置。拖动独立于推演定时器。原专题的过境预报、星链热力图和模拟链路仍在 MapNative 原入口。
@@ -58,6 +58,8 @@ $env:ORBITVIEW_BENCH = '150'
 ```
 
 ## 署名
+
+- 银河背景取自 NASA Scientific Visualization Studio 的 [Deep Star Maps 2020](https://svs.gsfc.nasa.gov/4851/)，可视化作者 Ernie Wright。使用赤道坐标版 `starmap_2020_8k.exr`，源数据包括 Hipparcos-2、Tycho-2、Gaia DR2 星表。`tools/galaxy.py` 将星光和银河亮带分别调色，重投影为带边界扩展的六面图集 `assets/galaxy.jpg`，随应用离线加载。
 
 - 地表来自 NASA Earth Observatory 的 Blue Marble 2004 年 12 月与 Black Marble 2016 年合成图。海陆掩码来自 Natural Earth。月球纹理来自 NASA Scientific Visualization Studio、NASA/GSFC/Arizona State University 的 LROC。
 - `vendor/SGP4.cpp` 和 `SGP4.h` 取自 python-sgp4 2.27 源码包内的 Vallado 实现。见 `vendor/LICENSE` 和 `vendor/MapNative-LICENSE.md`。Windows 包内分别为 `SGP4-LICENSE.txt` 和 `MapNative-LICENSE.md`。MapNative 许可见 `licenses/mapnative`。Qt 运行库由 windeployqt 动态部署。此包用于本地验证，未签名。

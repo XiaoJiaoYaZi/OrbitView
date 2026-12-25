@@ -262,6 +262,20 @@ class WindowTest : public QObject {
                 QRect((mapArea.topLeft() + QPoint(40, 200)) * dpr, QSize(150, 150) * dpr));
         };
         const auto stars = starPatch();
+        QVERIFY(win->grabWindow().save("galaxy.png"));
+        // A diffuse background must remain visible with every object layer disabled.
+        // Check the bright band and dark sky at the same frozen time, away from the globe.
+        auto brightness = [&](double x, double y) {
+            const auto image = win->grabWindow();
+            const auto point =
+                (mapArea.topLeft() + QPointF(x * mapArea.width(), y * mapArea.height())) * win->devicePixelRatio();
+            int total = 0;
+            for (int i = -20; i < 20; ++i)
+                for (int j = -20; j < 20; ++j)
+                    total += qGray(image.pixel(point.toPoint() + QPoint(i, j)));
+            return total / 1600;
+        };
+        QVERIFY(brightness(.22, .68) > brightness(.22, .22) + 15);
         QSignalSpy changed(g, &Globe::changed);
         QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, center);
         QTest::mouseMove(win, center + QPoint(180, 20), 20);
@@ -323,6 +337,10 @@ class WindowTest : public QObject {
         QTest::qWait(220);
         QVERIFY(g->selectedRadius() < .5 && g->selectedRadius() >= 0);
         QVERIFY(win->grabWindow().save("starlink.png"));
+        // Ensure there is something to scroll even if all rows fit at the current DPI.
+        const QSize previousSize = win->size();
+        win->resize(win->width(), win->minimumHeight());
+        QTRY_VERIFY(facts->property("contentHeight").toDouble() > facts->height());
         for (int i = 0; i < 12 && !facts->property("atYEnd").toBool(); ++i) {
             wheel(facts->mapToScene(facts->boundingRect().center()).toPoint(), -120);
             QTest::qWait(105);
@@ -333,6 +351,8 @@ class WindowTest : public QObject {
         QVERIFY(facts->property("contentY").toDouble() > 0);
         QCOMPARE(g->viewZoom(), 6.5);
         QVERIFY(win->grabWindow().save("launch.png"));
+        win->resize(previousSize);
+        QTRY_COMPARE(std::min(g->width(), g->height()), shortEdge);
         click("soloStarlink");
         QTRY_VERIFY(!g->moving());
         QVERIFY(g->overview());

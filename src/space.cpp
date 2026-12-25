@@ -1,29 +1,91 @@
 #include "space.h"
+#include <QQuickWindow>
 #include <random>
 using namespace sky;
 namespace space {
-const std::vector<Star> &starField() {
-    // Synthetic sky, seeded once. Mix a uniform sphere with a faint inclined band.
-    static const auto stars = [] {
-        std::mt19937 random(72419);
-        auto unit = [&] { return random() / 4294967296.; };
-        std::vector<Star> result;
-        for (int i = 0; i < 13500; ++i) {
-            const auto az = unit() * 360 * rad;
-            double z = unit() * 2 - 1;
-            if (i >= 9500)
-                z = (unit() + unit() + unit() - 1.5) * .28;
-            const auto l = sqrt(1 - z * z);
-            QVector3D d(l * cos(az), l * sin(az), z);
-            if (i >= 9500)
-                d = QVector3D(d.x(), .5 * d.y() - .8660254 * d.z(), .8660254 * d.y() + .5 * d.z());
-            const double m = unit();
-            result.push_back({d, i >= 9500 ? 0 : m < .56 ? 0 : m < .85 ? 1 : m < .98 ? 2 : m < .995 ? 3 : 4});
+Galaxy::Galaxy(QQuickWindow *window) {
+    setFlag(OwnedByParent, false);
+    ring.setDrawingMode(QSGGeometry::DrawTriangleStrip);
+    setGeometry(&ring);
+    texture.reset(window->createTextureFromImage(QImage(":/assets/galaxy.jpg"), QQuickWindow::TextureHasMipmaps));
+    material.setTexture(texture.get());
+    material.setFiltering(QSGTexture::Linear);
+    material.setMipmapFiltering(QSGTexture::Linear);
+    mesh.setDrawingMode(QSGGeometry::DrawTriangles);
+    mesh.setVertexDataPattern(QSGGeometry::StreamPattern);
+    mesh.setIndexDataPattern(QSGGeometry::StreamPattern);
+    skyNode.setFlag(OwnedByParent, false);
+    skyNode.setGeometry(&mesh);
+    skyNode.setMaterial(&material);
+    appendChildNode(&skyNode);
+
+    // The six padded tiles share directions along each edge (see tools/galaxy.py).
+    // A cube avoids longitude singularities and stretched stars near the poles.
+    constexpr float inset = 8.f / 1360;
+    directions.reserve(mesh.vertexCount());
+    auto *points = mesh.vertexDataAsTexturedPoint2D();
+    for (int face = 0; face < 6; ++face) {
+        for (int j = 0; j <= cells; ++j) {
+            for (int i = 0; i <= cells; ++i) {
+                QVector3D direction;
+                direction[face % 3] = face < 3 ? 1.f : -1.f;
+                direction[(face + 1) % 3] = float(2 * i - cells) / cells;
+                direction[(face + 2) % 3] = float(2 * j - cells) / cells;
+                directions.push_back(direction.normalized());
+                const float u = inset + (1 - 2 * inset) * i / cells;
+                const float v = inset + (1 - 2 * inset) * j / cells;
+                (points++)->set(0, 0, (face % 3 + u) / 3, (face / 3 + v) / 2);
+            }
         }
-        return result;
-    }();
-    return stars;
+    }
 }
+
+void Galaxy::project(const View &v, double focal) {
+    const double outer = std::hypot(v.center.x(), v.center.y()) + 2.;
+    const double inner = v.earthRadius + 1.5;
+    if (lastRadius != inner || lastCenter != v.center) {
+        auto *out = ring.vertexDataAsPoint2D();
+        for (int i = 0; i <= segments; ++i) {
+            const double a = i * 360. * rad / segments;
+            for (double r : {std::min(inner, outer), outer})
+                (out++)->set(v.center.x() + r * cos(a), v.center.y() + r * sin(a));
+        }
+        lastCenter = v.center;
+        lastRadius = inner;
+        markDirty(DirtyGeometry);
+    }
+    // Skip the far hemisphere and keep a margin wider than one cell diagonal
+    // around the corners of the viewport, including during animated zoom.
+    const double near = std::max(.001, focal / std::hypot(focal, outer) - .04);
+    auto *points = mesh.vertexDataAsTexturedPoint2D();
+    auto *indices = mesh.indexDataAsUShort();
+    int count = 0;
+    static_assert(6 * faceSize <= 65536);
+    std::array<bool, 2 * stride> visible;
+    if (inner < outer) {
+        for (int i = 0; i < mesh.vertexCount(); ++i) {
+            const auto d = directions[i];
+            const double z = -v.depth(d);
+            auto &pt = points[i];
+            visible[i % visible.size()] = z >= near;
+            if (z < near)
+                continue;
+            const auto screen = v.center + v.offset(d) * (focal / z);
+            pt.x = screen.x();
+            pt.y = screen.y();
+            if (i % faceSize < stride || i % stride == 0 || !visible[(i - 1) % visible.size()] ||
+                !visible[(i - stride) % visible.size()] || !visible[(i - stride - 1) % visible.size()])
+                continue;
+            for (int k : {i - stride - 1, i - stride, i, i, i - 1, i - stride - 1})
+                indices[count++] = k;
+        }
+    }
+    mesh.setIndexCount(count);
+    mesh.markVertexDataDirty();
+    mesh.markIndexDataDirty();
+    skyNode.markDirty(DirtyGeometry);
+}
+
 Sphere::Sphere(const QImage &surface) : lunar(!surface.isNull()) {
     setFlag(OwnedByParent, false);
     mesh.setDrawingMode(QSGGeometry::DrawTriangles);

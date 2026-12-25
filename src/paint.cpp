@@ -8,9 +8,6 @@
 #include <limits>
 using namespace sky;
 namespace {
-QRectF starTile(int i) {
-    return {302. + 12 * i, 90, 10, 10};
-}
 QRectF lineTile(int i) {
     return {302., 106. + i * 7, 128, 5};
 }
@@ -95,6 +92,8 @@ class Overlay : public QSGNode {
     QVector<QSGGeometry::TexturedPoint2D> vertices;
 
   public:
+    explicit Overlay(QQuickWindow *window) : galaxy(window) {}
+    space::Galaxy galaxy;
     QRectF label;
     std::vector<QRectF> names;
     ~Overlay() override { removeAllChildNodes(); }
@@ -129,19 +128,6 @@ class Overlay : public QSGNode {
         glow(p, pt, 78, QColor(255, 141, 15, 128));
         glow(p, pt, 40, QColor(255, 177, 18, 196));
         glow(p, moonTile.center(), 27, QColor(170, 200, 247, 65));
-        const QColor points[] = {{156, 187, 235, 100},
-                                 {189, 212, 245, 148},
-                                 {213, 227, 255, 186},
-                                 {177, 217, 255, 237},
-                                 {255, 223, 186, 242}};
-        for (int i = 0; i < 5; ++i) {
-            const auto c = starTile(i).center();
-            if (i > 1)
-                glow(p, c, 4.8, QColor(132, 179, 247, i == 2 ? 30 : 75));
-            p.setBrush(points[i]);
-            const double size = .52 + i * .165;
-            p.drawEllipse(c, size, size);
-        }
         const QColor lines[] = {{71, 208, 191, 109},
                                 {242, 158, 91, 78},
                                 {104, 247, 226, 243},
@@ -243,7 +229,7 @@ class Overlay : public QSGNode {
     }
     void submit() {
         // Keep the surfaces interleaved in depth order without recreating buffers on pan.
-        std::vector<QSGNode *> next;
+        std::vector<QSGNode *> next{&galaxy};
         int first = 0, index = 0;
         breaks.emplace_back(int(vertices.size()), nullptr);
         for (auto [end, sphere] : breaks) {
@@ -288,7 +274,7 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         delete old;
         return nullptr;
     }
-    auto node = old ? static_cast<Overlay *>(old) : new Overlay;
+    auto node = old ? static_cast<Overlay *>(old) : new Overlay(window());
     const QMapNativeOrbitalCamera camera(lat, lon, size(), r, actual);
     const auto center = boundingRect().center();
     const double scale = std::min(w, h) * zoom;
@@ -301,16 +287,7 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     const auto skyEast = rotateZ(east, angle), skyNorth = rotateZ(north, angle), skyEye = rotateZ(view.eye, angle);
     // Background rays are anchored in equatorial space.
     const double focal = .87 * std::min(w, h) * std::pow(zoom, .16);
-    for (const auto &star : space::starField()) {
-        const double z = -dot(star.direction, skyEye);
-        if (z <= .05)
-            continue;
-        const auto delta = QPointF(dot(star.direction, skyEast), -dot(star.direction, skyNorth)) * (focal / z);
-        if (std::abs(delta.x()) > w / 2 + 4 || std::abs(delta.y()) > h / 2 + 4 ||
-            QPointF::dotProduct(delta, delta) < (r + 3) * (r + 3))
-            continue;
-        node->sprite(starTile(star.style), center + delta);
-    }
+    node->galaxy.project({skyEast, skyNorth, skyEye, center, r}, focal);
     auto project = [&](const Position &pos, Kind kind, QPointF &pt) {
         if (!pos.km)
             return false;
