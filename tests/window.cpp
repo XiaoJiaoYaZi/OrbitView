@@ -99,6 +99,73 @@ class WindowTest : public QObject {
                     << samples * 1000. / std::accumulate(ms.begin(), ms.end(), 0.);
         }
     }
+    void adaptive() {
+        QQmlApplicationEngine engine;
+        engine.load(QUrl("qrc:/src/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(QTest::qWaitForWindowExposed(win));
+        auto g = win->findChild<Globe *>();
+        QVERIFY(g && g->earthMap());
+        QTRY_VERIFY_WITH_TIMEOUT(g->earthMap()->renderedFrames() > 0, 15000);
+        g->freeze(1798124400);
+        auto rect = [&](QString id) {
+            auto item = find(win->contentItem(), id);
+            return item && item->isVisible() ? item->mapRectToScene(item->boundingRect()) : QRectF();
+        };
+        for (auto size : {QSize(1360, 850), QSize(1180, 820), QSize(834, 1194), QSize(660, 800), QSize(507, 768),
+                          QSize(360, 580)}) {
+            win->resize(size);
+            QTRY_COMPARE(win->size(), size);
+            QTest::qWait(300);
+            const auto bounds = QRectF(QPointF(), size);
+            const auto modes = rect("viewModes"), dock = rect("timeDock"), sidebar = rect("catalogPanel");
+            QVERIFY(bounds.contains(modes) && bounds.contains(dock));
+            QCOMPARE(!sidebar.isEmpty(), size.width() >= 1080);
+            QVERIFY(!sidebar.intersects(dock) && !sidebar.intersects(modes));
+            QVERIFY(!rect("openCatalog").intersects(modes) && !rect("showLegend").intersects(modes));
+            QVERIFY(!rect("cameraTools").intersects(dock));
+            QVERIFY(win->grabWindow().save(QString("layout-%1.png").arg(size.width())));
+            if (size.width() >= 1080)
+                continue;
+            if (size.width() < 660) {
+                click("showLegend");
+                QVERIFY(bounds.contains(rect("legendPanel")));
+                QVERIFY(rect("legendPanel").contains(rect("cameraButtons")));
+                QVERIFY(!rect("legendPanel").intersects(dock));
+                click("showLegend");
+            }
+            click("showCatalog");
+            QVERIFY(bounds.contains(rect("catalogPanel")));
+            click("search");
+            for (auto key : {Qt::Key_2, Qt::Key_5, Qt::Key_5, Qt::Key_4, Qt::Key_4, Qt::Key_Return})
+                QTest::keyClick(win, key);
+            QTRY_COMPARE(g->detail()["code"].toString(), QString("25544"));
+            QTRY_VERIFY(!g->moving());
+            QVERIFY(rect("catalogPanel").isEmpty());
+            QVERIFY(bounds.contains(rect("satelliteCard")));
+            QVERIFY(!rect("satelliteCard").intersects(dock));
+            QVERIFY(win->grabWindow().save(QString("detail-%1.png").arg(size.width())));
+            click("moreFacts");
+            QVERIFY(bounds.contains(rect("satelliteFacts")));
+            QVERIFY(!rect("satelliteCard").intersects(modes));
+            g->select(-1);
+            g->reset();
+        }
+        win->resize(834, 1194);
+        QTest::qWait(150);
+        auto device = QTest::createTouchDevice();
+        auto gesture = QTest::touchEvent(win, device, false);
+        const auto before = g->viewZoom();
+        gesture.press(0, {360, 550}, win).press(1, {460, 550}, win).commit();
+        for (int i = 1; i <= 6; ++i) {
+            gesture.move(0, {360 - i * 14, 550}, win).move(1, {460 + i * 14, 550}, win).commit();
+            QTest::qWait(20);
+        }
+        gesture.release(0, {276, 550}, win).release(1, {544, 550}, win).commit();
+        QTRY_VERIFY(g->viewZoom() > before * 1.25);
+        QVERIFY(g->detail().isEmpty());
+    }
     void interactions() {
         QQmlApplicationEngine engine;
         engine.load(QUrl("qrc:/src/Main.qml"));
@@ -111,7 +178,7 @@ class WindowTest : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(g->earthMap()->isLoaded() && g->earthMap()->renderedFrames() > 0, 15000);
         g->freeze(1798124400);
         QTest::qWait(200);
-        const double shortEdge = std::min(g->width(), g->height());
+        const double shortEdge = g->frameSize();
         QTRY_VERIFY(!g->moving());
         QVERIFY(g->overview());
         QVERIFY(g->trails());
@@ -155,6 +222,10 @@ class WindowTest : public QObject {
             }
             return;
         }
+        QVERIFY(g->detail().isEmpty());
+        QVERIFY(win->grabWindow().save("glass.png"));
+        g->select(g->search("25544").first().toMap()["idx"].toInt(), false);
+        QTest::qWait(150);
         click("moreFacts");
         QVERIFY(find(win->contentItem(), "satelliteFacts")->isVisible());
         QVERIFY(win->grabWindow().save("station.png"));
@@ -213,7 +284,7 @@ class WindowTest : public QObject {
             const auto frame = win->grabWindow();
             QVERIFY(frame.save(index == 0 ? "sun.png" : "moon.png"));
             const auto pos =
-                g->mapToScene(g->boundingRect().center() +
+                g->mapToScene(g->screenCenter() +
                               QPointF(cos(p.lat() * sky::rad), -sin(p.lat() * sky::rad)) * g->selectedRadius());
             const auto dpr = win->devicePixelRatio();
             auto luminance = [&](int dx) { return qGray(frame.pixel(((pos + QPointF(dx, 0)) * dpr).toPoint())); };
@@ -249,7 +320,8 @@ class WindowTest : public QObject {
         for (int k = 1; k <= 4; ++k)
             click("toggle" + QString::number(k));
         QCOMPARE(win->property("mask").toInt(), 0);
-        const auto center = g->mapToScene(g->boundingRect().center()).toPoint();
+        click("collapseCatalog");
+        const auto center = g->mapToScene(g->screenCenter()).toPoint();
         auto patch = [&] {
             auto image = win->grabWindow();
             auto point = center * win->devicePixelRatio();
@@ -305,6 +377,7 @@ class WindowTest : public QObject {
         g->reset();
         QTRY_VERIFY(patch() == before);
         QTRY_VERIFY(starPatch() == stars);
+        click("showCatalog");
         for (int k = 0; k <= 4; ++k)
             click("toggle" + QString::number(k));
         QCOMPARE(win->property("mask").toInt(), 31);
@@ -315,8 +388,10 @@ class WindowTest : public QObject {
         QCOMPARE(g->detail()["kind"].toInt(), 5);
         QCOMPARE(g->filteredCount(), basic + g->starlinkCount());
         QCOMPARE(find(win->contentItem(), "objects")->property("count").toInt(), g->starlinkCount());
+        click("showCatalog");
         click("link1");
         QCOMPARE(g->detail()["code"], g->starlinkAt(1)["code"]);
+        click("showCatalog");
         click("toggle5");
         QCOMPARE(g->filteredCount(), basic);
         QVERIFY(g->detail().isEmpty());
@@ -328,6 +403,7 @@ class WindowTest : public QObject {
         QVERIFY(!g->overview());
         click("link0");
         QTRY_VERIFY(!g->moving());
+        click("showCatalog");
         click("search");
         for (auto key : {Qt::Key_6, Qt::Key_6, Qt::Key_1, Qt::Key_1, Qt::Key_3, Qt::Key_Return})
             QTest::keyClick(win, key);
@@ -352,7 +428,8 @@ class WindowTest : public QObject {
         QCOMPARE(g->viewZoom(), 6.5);
         QVERIFY(win->grabWindow().save("launch.png"));
         win->resize(previousSize);
-        QTRY_COMPARE(std::min(g->width(), g->height()), shortEdge);
+        QTRY_COMPARE(g->frameSize(), shortEdge);
+        click("showCatalog");
         click("soloStarlink");
         QTRY_VERIFY(!g->moving());
         QVERIFY(g->overview());
@@ -366,6 +443,7 @@ class WindowTest : public QObject {
         QVERIFY(!g->overview());
         QCOMPARE(win->property("category").toInt(), 0);
         QCOMPARE(win->property("mask").toInt(), 63);
+        click("showCatalog");
         click("allLayers");
         QCOMPARE(g->filteredCount(), 0);
         click("allLayers");
@@ -380,6 +458,7 @@ class WindowTest : public QObject {
             QVERIFY(g->overview());
             QTRY_VERIFY(g->selectedRadius() > shortEdge * (k == 2 ? .16 : .30));
             QVERIFY(g->verifyPick());
+            click("showCatalog");
             click("toggle" + QString::number(k));
             QTRY_VERIFY(g->detail().isEmpty());
             click("toggle" + QString::number(k));
@@ -402,11 +481,13 @@ class WindowTest : public QObject {
         QVERIFY(!win->grabWindow().isNull());
         // A 41.6 degree longitude turn plus 7.8 degrees latitude shortens the projection.
         QVERIFY(g->selectedRadius() > .30 * shortEdge && g->selectedRadius() < .36 * shortEdge);
+        click("showCatalog");
         click("search");
         for (auto key : {Qt::Key_1, Qt::Key_0, Qt::Key_1, Qt::Key_7, Qt::Key_7, Qt::Key_8, Qt::Key_Return})
             QTest::keyClick(win, key);
         QTRY_COMPARE(g->detail()["code"].toString(), QString("101778"));
         QTRY_VERIFY(!g->moving());
+        click("showCatalog");
         click("filter");
         QTest::keyClick(win, Qt::Key_Home);
         QTest::keyClick(win, Qt::Key_Down);

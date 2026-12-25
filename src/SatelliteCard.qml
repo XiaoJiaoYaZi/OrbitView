@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-Rectangle {
+Glass {
     id: panel
     objectName: "satelliteCard"
     required property var dataRow
@@ -17,16 +17,11 @@ Rectangle {
         expanded = true;
         details.contentY = 0;
     }
-    radius: 14
-    color: "#f40a1728"
-    border.color: "#2c4157"
+    dense: true
     height: header.height + details.height + footer.height + 24
-    MouseArea {
-        anchors.fill: parent
-        onWheel: e => e.accepted = true
-    }
+
     component LabelText: Text {
-        color: "#9cb4cb"
+        color: "#bdcce2"
         font.pixelSize: 12
         textFormat: Text.PlainText
         elide: Text.ElideRight
@@ -42,7 +37,7 @@ Rectangle {
         Rectangle {
             width: parent.width
             height: 1
-            color: "#203045"
+            color: "#25e3efff"
         }
         Glyph {
             icon: line.symbol
@@ -93,8 +88,8 @@ Rectangle {
             ToolKey {
                 flatStyle: true
                 glyph: "close"
-                implicitWidth: 22
-                implicitHeight: 22
+                implicitWidth: 44
+                implicitHeight: 44
                 hint: "取消选择"
                 onClicked: panel.dismiss()
             }
@@ -102,7 +97,7 @@ Rectangle {
         LabelText {
             width: parent.width
             text: panel.dataRow.title || panel.dataRow.name || ""
-            font.pixelSize: 18
+            font.pixelSize: 20
             font.bold: true
             color: "#f0f6ff"
             maximumLineCount: 2
@@ -302,7 +297,7 @@ Rectangle {
             }
             GradientStop {
                 position: 1
-                color: "#ff0a1728"
+                color: "#bd142034"
             }
         }
     }
@@ -311,11 +306,11 @@ Rectangle {
         anchors.top: details.bottom
         x: 16
         width: parent.width - 32
-        height: 42
+        height: 52
         ToolKey {
             objectName: "moreFacts"
             text: panel.expanded ? "收起详情  −" : "卫星详情  +"
-            implicitHeight: 30
+            implicitHeight: 44
             onClicked: {
                 if (panel.expanded)
                     panel.expanded = false;
@@ -330,7 +325,7 @@ Rectangle {
             objectName: "satFollow"
             text: panel.following ? "取消跟随" : "跟随"
             active: true
-            implicitHeight: 30
+            implicitHeight: 44
             onClicked: panel.track()
         }
     }

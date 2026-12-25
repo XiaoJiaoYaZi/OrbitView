@@ -266,7 +266,7 @@ double Globe::distanceScale(double km) const {
     return .36 + .085 * std::tanh(std::log(km / au) / 2.);
 }
 QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
-    const double w = width(), h = height(), r = radiusScale() * std::min(w, h);
+    const double w = width(), h = height(), r = radiusScale() * frameSize();
     hits.clear();
     labelBox = {};
     captions.clear();
@@ -275,9 +275,9 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         return nullptr;
     }
     auto node = old ? static_cast<Overlay *>(old) : new Overlay(window());
-    const QMapNativeOrbitalCamera camera(lat, lon, size(), r, actual);
-    const auto center = boundingRect().center();
-    const double scale = std::min(w, h) * zoom;
+    const QMapNativeOrbitalCamera camera(lat, lon, viewRect.isValid() ? viewRect.size() : size(), r, actual);
+    const auto center = screenCenter();
+    const double scale = frameSize() * zoom;
     const auto east = camera.east(), north = camera.north();
     auto dot = [](QVector3D v, QVector3D u) { return double(QVector3D::dotProduct(v, u)); };
     const space::View view{east, north, QVector3D::crossProduct(east, north), center, r};
@@ -287,12 +287,17 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     const auto skyEast = rotateZ(east, angle), skyNorth = rotateZ(north, angle), skyEye = rotateZ(view.eye, angle);
     // Background rays are anchored in equatorial space.
     const double focal = .87 * std::min(w, h) * std::pow(zoom, .16);
-    node->galaxy.project({skyEast, skyNorth, skyEye, center, r}, focal);
+    node->galaxy.project({skyEast, skyNorth, skyEye, center, r}, focal, size());
     auto project = [&](const Position &pos, Kind kind, QPointF &pt) {
         if (!pos.km)
             return false;
-        if (kind == Satellite)
-            return camera.project(pos.direction * float(pos.km), qMax(0., pos.km - earth), pt);
+        if (kind == Satellite) {
+            if (!camera.project(pos.direction * float(pos.km), qMax(0., pos.km - earth), pt))
+                return false;
+            if (viewRect.isValid())
+                pt += viewRect.topLeft();
+            return true;
+        }
         const auto delta = view.offset(pos.direction) * (scale * distanceScale(pos.km));
         pt = center + delta;
         return !view.blocked(delta, view.depth(pos.direction));
@@ -497,7 +502,7 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     }
     if (overview()) {
         // Reserve the controls, the distance readouts, and all visible natural markers.
-        std::vector<QRectF> occupied{{w - 410, 0, 410, 100}, {w - 62, h / 2 - 115, 62, 230}};
+        std::vector<QRectF> occupied{{0, 0, w, 77}, {w - 78, h / 2 - 140, 78, 280}, catalogBounds};
         const auto keepClear = r + 10;
         occupied.emplace_back(center - QPointF(keepClear, keepClear), QSizeF(2 * keepClear, 2 * keepClear));
         occupied.insert(occupied.end(), tails.begin(), tails.end());
@@ -511,7 +516,7 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             const double pad = hit.index < 2 ? surfaceRadius(hit.index) + 4 : 9;
             occupied.emplace_back(hit.center - QPointF(pad, pad), QSizeF(2 * pad, 2 * pad));
         }
-        const QRectF safe(8, 8, w - 16, h - 70);
+        const QRectF safe(8, 8, w - 16, h - 112);
         std::vector<Hit> labels;
         for (auto it = hits.rbegin(); it != hits.rend(); ++it)
             if (it->index < naturalCount)

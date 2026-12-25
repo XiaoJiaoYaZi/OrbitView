@@ -2,14 +2,20 @@
 
 Windows x64 原生桌面应用，界面使用 Qt Quick / QML，轨道计算与目标投影使用 C++17，地球由 MapNative 原生引擎绘制。仓库包含资源、卫星目录快照和测试，已包含 Windows 版 MapNativeQuick SDK，构建与运行均可独立于 MapNative 源码工作区，无需 Python。
 
+## 界面与平台
+
+[桌面总览](docs/glass.png) · [竖屏](docs/portrait.png) · [分屏详情](docs/split.png) · [Apple 构建与验证](docs/apple.md)
+
+银河铺满窗口。目录、相机工具和时间轴使用共享场景模糊的 QML 玻璃面板。iPadOS 26 和 macOS 26 的顶部视角切换提供原生 Liquid Glass 桥接代码。当前仅验证 Windows。Apple 构建需要对应平台的 MapNativeQuick SDK 和 Xcode。
+
 ## 打开与操作
 
 在完整解压后的目录里双击 `OrbitView.exe`。保留同目录的动态库、插件和 QML 文件。需要完全离线时执行 `OrbitView.exe --offline`。
 
-- 启动时显示「天体总览」。地月平均距离、1,000 万公里和 1 AU 三圈用于比对距地心的远近。点右上角「卫星近景」可放大地球，点「天体总览」可回到全景。点列表中的日月、彗星或小行星自动拉远，定位卫星或单看星链自动拉近。点击总览中的天体名称也可选择目标。
-- 点左侧的图层名称可直接定位并展开相应列表。右侧开关控制该类目标的显隐。默认显示空间站、导航、气象和科学卫星，以及四类自然天体。「其他卫星」的分类不包含星链。选择「全部」并打开星链，即可查看整个有效卫星目录。人造卫星快速定位列出 ISS、天宫核心舱和哈勃，其他目标可通过名称或 NORAD 编号搜索。分类按名称推断，可能有遗漏。
-- 点「星链」打开独立目录并定位首颗，右侧开关独立控制显隐。「只看星链」暂时关闭其他图层，点「恢复」返回之前的组合。搜索星链名称或 NORAD 编号可直接定位，不会改变其他卫星分类。双击同目录的 `Starlink.cmd` 或运行 `OrbitView.exe --starlink` 直接进入星链视图。
-- 拖动旋转，快速松手后会顺着原方向逐渐减速。停住再放手可直接停止，重新按下会即时截停。滚轮和加减按钮连续缩放，搜索、列表定位、跟随、视角复位、近景和总览切换使用 FlyTo 动画。单击目标显示旧版随动标签和详情，点「跟随」锁定，拖动解除。Esc 取消选择，Ctrl+F 搜索，空格播放或暂停。工具栏可重置视角、定位和切换卫星真实高度。地球会遮住背面的卫星。
+- 启动时显示「天体总览」。地月平均距离、1,000 万公里和 1 AU 三圈用于比对距地心的远近。点顶部「卫星近景」可放大地球，点「天体总览」可回到全景。点列表中的日月、彗星或小行星自动拉远，定位卫星或单看星链自动拉近。点击总览中的天体名称也可选择目标。
+- 点左侧图层名称定位，点左上角「返回目录」查看对应列表。右侧开关控制该类目标的显隐。默认显示空间站、导航、气象和科学卫星，以及四类自然天体。「其他卫星」的分类不包含星链。选择「全部」并打开星链，即可查看整个有效卫星目录。人造卫星快速定位列出 ISS、天宫核心舱和哈勃，其他目标可通过名称或 NORAD 编号搜索。分类按名称推断，可能有遗漏。
+- 点「星链」定位首颗，返回目录后可浏览星链列表，右侧开关独立控制显隐。「只看星链」暂时关闭其他图层，点「恢复」返回之前的组合。搜索星链名称或 NORAD 编号可直接定位，不会改变其他卫星分类。双击同目录的 `Starlink.cmd` 或运行 `OrbitView.exe --starlink` 直接进入星链视图。
+- 拖动旋转，快速松手后会顺着原方向逐渐减速。停住再放手可直接停止，重新按下会即时截停。双指捏合缩放，滚轮和加减按钮连续缩放，搜索、列表定位、跟随、视角复位、近景和总览切换使用 FlyTo 动画。单击目标显示旧版随动标签和详情，点「跟随」锁定，拖动解除。Esc 取消选择，Ctrl+F 搜索，空格播放或暂停。工具栏可重置视角、定位和切换卫星真实高度。地球会遮住背面的卫星。
 - 时间轴覆盖从起点开始的一小时，拖动暂停。点击倍率切换 1、10、60 和 300 倍。选中卫星的青线表示未来一小时在地固坐标中的轨迹。
 - 「小天体轨迹」默认开启。青绿色对应彗星，橙色对应小行星。虚线表示过去，实线表示未来，均由内置轨道根数推算。默认前后各 180 天。点右上角「±180 天」可依次切换到 365 天、60 天，再回到 180 天。选中目标时高亮对应轨迹。拖动时银河全景和三条黄道面参考圈一同转动。关闭全部目标仍可看到银河和地球。天体位于地球背面且被地球遮挡时不可直接点选，可通过左侧列表定位。
 - 日月与小天体先按地心距离压缩，再通过 MapNative 的相机基向量做三维正交投影。地月平均距离以内用平方根压缩，至 1 AU 之间用对数压缩，更远处的三维半径逐渐趋于总览短边的 44.5%。转到视线方向时，投影会缩短。球体大小与距离为示意，详情中列出估算距离。卫星真实高度设置仅作用于卫星图层。AU 为天文单位，LD 取 384,400 km。
@@ -26,7 +32,7 @@ Windows x64 原生桌面应用，界面使用 Qt Quick / QML，轨道计算与�
 
 ## 卫星详情
 
-启动时国际空间站显示简卡。单击「卫星详情」展开，选择地图卫星、搜索结果或列表项也可打开。滚轮在详情中滚动资料，在地球上缩放。点击地图标记保留当前视角，右侧定位按钮飞向所选目标。可搜索 `66113` 或 `25544` 查看星链和国际空间站。
+启动时不预选卫星。宽屏下目录和目标详情共用左侧位置。窗口宽度小于 1080 时从左上角打开目录，选中目标后显示简卡，点击「卫星详情」展开。小于 660 时点右上角信息按钮使用相机工具和轨迹设置。短窗口可折叠图层查看刷新按钮。滚轮在详情中滚动资料，在地球上缩放。点击地图标记保留当前视角，右侧定位按钮飞向所选目标。可搜索 `66113` 或 `25544` 查看星链和国际空间站。
 
 - 飞行高度取 SGP4 位置相对 WGS84 椭球面的高度，速度为惯性系速度。近、远地点取 SGP4 历元平均轨道和 WGS72 赤道半径。周期取输入平均运动，轨道类型按平均高度范围与周期粗分。日照根据卫星所见日地视圆的分离角估计，分为阳光照射、地球半影和地球本影，忽略大气折射。轨道历元与相对时间均参照当前推演时刻。
 - 发射资料由 [CelesTrak SATCAT](https://celestrak.org/pub/satcat.csv) 按 NORAD 编号提取，2026-12-25 本地生成，覆盖内置 GP 的 16,976 条记录。发射场按目录列出的基地或靶场显示，归属字段可能是国家、组织或待确认。卫星轨道在线刷新后新增的未匹配目标显示暂无资料。可用 `python tools/launch.py satcat.csv` 重建。参见[目录说明](https://celestrak.org/satcat/satcat-format.php)、[归属代码](https://celestrak.org/satcat/sources.php)和[发射场代码](https://celestrak.org/satcat/launchsites.php)。
@@ -34,7 +40,7 @@ Windows x64 原生桌面应用，界面使用 Qt Quick / QML，轨道计算与�
 
 ## Windows 构建和回归
 
-需要 CMake 3.24+、Ninja、Qt 6.11.1 MinGW x64 和 GCC 13.1.0，与随仓库提供的 SDK 保持一致。Qt 模块包括 Quick、Quick Controls、OpenGL、Network、Concurrent、SVG 和 Test。`windows.cmd` 默认使用 D 盘 Qt，可覆盖 `QTDIR` 和 `QTTOOLS`。直接运行脚本会构建、测试并启动。`windows.cmd test` 仅构建与测试，`windows.cmd package` 部署到 `dist`。可用 `-DBUILD_TESTING=OFF` 单独构建。默认采用 MapNative OpenGL 与 Qt Quick OpenGL 共用帧缓冲。`QSG_RHI_BACKEND=vulkan` 使用 Vulkan 地图和 Vulkan 合成，`QSG_RHI_BACKEND=d3d11` 使用 Vulkan 地图和 D3D11 合成。Vulkan 在进程内编译共享 GLSL，无外置 SPIR-V 文件。
+需要 CMake 3.24+、Ninja、Qt 6.11.1 MinGW x64 和 GCC 13.1.0，与随仓库提供的 SDK 保持一致。Qt 模块包括 Quick、Quick Controls、Quick Effects、OpenGL、Network、Concurrent、SVG 和 Test。`windows.cmd` 默认使用 D 盘 Qt，可覆盖 `QTDIR` 和 `QTTOOLS`。直接运行脚本会构建、测试并启动。`windows.cmd test` 仅构建与测试，`windows.cmd package` 部署到 `dist`。可用 `-DBUILD_TESTING=OFF` 单独构建。默认采用 MapNative OpenGL 与 Qt Quick OpenGL 共用帧缓冲。`QSG_RHI_BACKEND=vulkan` 使用 Vulkan 地图和 Vulkan 合成，`QSG_RHI_BACKEND=d3d11` 使用 Vulkan 地图和 D3D11 合成。Vulkan 在进程内编译共享 GLSL，无外置 SPIR-V 文件。
 
 更新 SDK 时从 MapNative 源码根目录执行以下命令，按需调整构建和安装路径。正常构建无需此步骤。
 
@@ -43,7 +49,7 @@ cmake --build build-qt6 --target mapnative-quick
 cmake --install build-qt6 --component MapNativeQuick --prefix ../OrbitView/thirdparty/mapnative
 ```
 
-`physics` 检查原项目的三组 SGP4 坐标、日月独立参考、彗星距离和交互状态。`input` 通过 Qt Test 对真实 QML 窗口发送鼠标键盘事件。`starlink-only` 验证直达星链模式。`quick-opengl`、`quick-d3d11` 与 `quick-vulkan` 在固定 UTC 检查实际后端、拾取和截图。测试只用内置快照。
+`physics` 检查原项目的三组 SGP4 坐标、日月独立参考、彗星距离和交互状态。`input` 通过 Qt Test 对真实 QML 窗口发送鼠标键盘事件。`adaptive` 检查六种尺寸、紧凑目录、详情卡、工具位置和模拟双指缩放。`starlink-only` 验证直达星链模式。`quick-opengl`、`quick-d3d11` 与 `quick-vulkan` 在固定 UTC 检查实际后端、拾取和截图。测试只用内置快照。
 
 ## Windows 连续拖动测试
 

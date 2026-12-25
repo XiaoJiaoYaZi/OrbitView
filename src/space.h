@@ -50,10 +50,10 @@ class Galaxy final : public QSGClipNode {
     QSGGeometryNode skyNode;
     std::vector<QVector3D> directions;
     QPointF lastCenter;
-    double lastRadius = 0;
+    double lastRadius = 0, lastOuter = 0;
 
   public:
     explicit Galaxy(QQuickWindow *window);
-    void project(const View &equatorial, double focal);
+    void project(const View &equatorial, double focal, QSizeF viewport);
 };
 } // namespace space

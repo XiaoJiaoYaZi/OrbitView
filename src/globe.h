@@ -18,6 +18,9 @@ void registerOrbitTypes();
 
 class Globe : public QQuickItem {
     Q_OBJECT
+    Q_PROPERTY(QRectF viewRect MEMBER viewRect NOTIFY framingChanged)
+    Q_PROPERTY(double framing READ frameSize WRITE setFrameSize NOTIFY framingChanged)
+    Q_PROPERTY(QRectF catalogBounds MEMBER catalogBounds NOTIFY cardBoundsChanged)
     Q_PROPERTY(QRectF cardBounds MEMBER cardBounds NOTIFY cardBoundsChanged)
     Q_PROPERTY(bool moving READ moving NOTIFY movingChanged)
     Q_PROPERTY(int trailDays READ trailDays WRITE setTrailDays NOTIFY trailDaysChanged)
@@ -64,6 +67,14 @@ class Globe : public QQuickItem {
     double radiusScale() const { return zoom / closeZoom * (actual ? .12 : .302); }
     Q_INVOKABLE double distanceScale(double km) const;
     Q_INVOKABLE void frameView(bool wide);
+    double frameSize() const { return extent > 0 ? extent : std::min(width(), height()); }
+    void setFrameSize(double value) {
+        if (extent == value)
+            return;
+        extent = value;
+        emit framingChanged();
+    }
+    QPointF screenCenter() const { return viewRect.isValid() ? viewRect.center() : boundingRect().center(); }
     double selectedRadius() const;
     QVariantMap detail() const;
     QVariantMap clock() const;
@@ -106,6 +117,7 @@ class Globe : public QQuickItem {
     }
     bool verifyPick();
   signals:
+    void framingChanged();
     void cardBoundsChanged();
     void targetOpened();
     void movingChanged();
@@ -156,7 +168,8 @@ class Globe : public QQuickItem {
         double radius = 12;
     };
     std::vector<Hit> hits;
-    QRectF labelBox, cardBounds;
+    QRectF labelBox, cardBounds, catalogBounds, viewRect;
+    double extent = 0;
     std::vector<std::pair<QRectF, int>> captions;
     QString message, root, cache, source;
     QStringList groups = {"精选", "全部", "空间站", "导航", "气象", "对地观测", "科学", "通信", "其他"};

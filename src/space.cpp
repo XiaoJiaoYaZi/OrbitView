@@ -40,10 +40,13 @@ Galaxy::Galaxy(QQuickWindow *window) {
     }
 }
 
-void Galaxy::project(const View &v, double focal) {
-    const double outer = std::hypot(v.center.x(), v.center.y()) + 2.;
+void Galaxy::project(const View &v, double focal, QSizeF viewport) {
+    const double outer = std::hypot(std::max(v.center.x(), viewport.width() - v.center.x()),
+                                    std::max(v.center.y(), viewport.height() - v.center.y())) +
+                         2.;
     const double inner = v.earthRadius + 1.5;
-    if (lastRadius != inner || lastCenter != v.center) {
+    if (lastRadius != inner || lastOuter != outer || lastCenter != v.center) {
+        lastOuter = outer;
         auto *out = ring.vertexDataAsPoint2D();
         for (int i = 0; i <= segments; ++i) {
             const double a = i * 360. * rad / segments;

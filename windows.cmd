@@ -19,6 +19,10 @@ if /i "%~1"=="package" (
   copy /Y vendor\MapNative-LICENSE.md dist\ >nul
   copy /Y Starlink.cmd dist\ >nul || exit /b 1
   copy /Y README.md dist\ >nul
+  if not exist dist\docs mkdir dist\docs
+  for %%f in (glass.png portrait.png split.png apple.md) do (
+    copy /Y docs\%%f dist\docs\ >nul || exit /b 1
+  )
   exit /b 0
 )
 start "" build\OrbitView.exe %*

@@ -44,6 +44,12 @@ bool save(QString file, QByteArray bytes) {
 }
 } // namespace
 bool configureMapNative() {
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS)
+    // Quick composites the SDK's offscreen MapItem texture using Metal.
+    if (!QMapNative::enableVulkanRendering())
+        return false;
+    auto api = QSGRendererInterface::Metal;
+#else
     const auto backend = qgetenv("QSG_RHI_BACKEND").toLower();
     const bool vulkan =
         backend == "vulkan" || backend == "d3d11" || qgetenv("MAPNATIVE_RENDER_BACKEND").toLower() == "vulkan";
@@ -52,6 +58,7 @@ bool configureMapNative() {
     auto api = !vulkan               ? QSGRendererInterface::OpenGL
                : backend == "vulkan" ? QSGRendererInterface::Vulkan
                                      : QSGRendererInterface::Direct3D11;
+#endif
     QQuickWindow::setGraphicsApi(api);
     QMapNativeSettings settings;
     settings.setCacheDatabasePath(":memory:");
@@ -86,7 +93,8 @@ void Globe::setEarthMap(MapItem *item) {
 void Globe::syncEarth() {
     if (!map || !styleReady || width() < 2 || height() < 2)
         return;
-    QMapNativeOrbitalCamera camera(lat, lon, size(), radiusScale() * std::min(width(), height()), actual);
+    QMapNativeOrbitalCamera camera(lat, lon, viewRect.isValid() ? viewRect.size() : size(),
+                                   radiusScale() * frameSize(), actual);
     auto header = camera.frameHeader(sun());
     if (header == lastHeader)
         return;
@@ -100,6 +108,7 @@ void Globe::geometryChange(const QRectF &geometry, const QRectF &old) {
 }
 Globe::Globe() : moon(":/assets/moon.jpg") {
     setFlag(ItemHasContents);
+    connect(this, &Globe::framingChanged, this, &Globe::updateCamera);
     connect(this, &Globe::cardBoundsChanged, this, &Globe::update);
     offline = qgetenv("MAPNATIVE_OFFLINE") == "1" || QCoreApplication::arguments().contains("--offline");
     auto db = qEnvironmentVariable("MAPNATIVE_CACHE_DB", qEnvironmentVariable("MAPBOX_CACHE_DB"));
@@ -154,7 +163,7 @@ Globe::Globe() : moon(":/assets/moon.jpg") {
 }
 void Globe::load(Fleet fleet) {
     bool initial = objects.empty();
-    auto previous = selected < 0 ? (initial ? QString("25544") : QString()) : objects[selected].id;
+    auto previous = selected < 0 ? QString() : objects[selected].id;
     double oldTime = start + offset;
     objects = bodies();
     naturalCount = int(objects.size());
@@ -477,6 +486,7 @@ void Globe::pick(double x, double y) {
     for (const auto &[area, index] : captions)
         if (area.contains({x, y})) {
             select(index, false);
+            emit targetOpened();
             return;
         }
     double best = 1;
@@ -495,7 +505,7 @@ void Globe::pick(double x, double y) {
 double Globe::selectedRadius() const {
     for (const auto &hit : hits)
         if (hit.index == selected)
-            return QLineF(hit.center, boundingRect().center()).length();
+            return QLineF(hit.center, screenCenter()).length();
     return -1;
 }
 bool Globe::verifyPick() {
