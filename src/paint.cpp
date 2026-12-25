@@ -406,7 +406,7 @@ QSGNode *Globe::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             prevOk = ok;
         }
     }
-    const int level = group == 0 ? 0 : group == 1 ? 1 : 2;
+    const int level = categoryMask == sky::featured ? 0 : categoryMask == sky::allCategories ? 1 : 2;
     std::vector<QRectF> tails;
     QPointF mark;
     bool found = false;

@@ -28,6 +28,9 @@ class Globe : public QQuickItem {
     Q_PROPERTY(double viewZoom READ viewZoom NOTIFY viewZoomChanged)
     Q_PROPERTY(bool overview READ overview NOTIFY viewZoomChanged)
     Q_PROPERTY(MapItem *earthMap READ earthMap WRITE setEarthMap)
+    Q_PROPERTY(QVariantList categories READ categories NOTIFY catalogChanged)
+    Q_PROPERTY(int featuredCategories READ featuredCategories CONSTANT)
+    Q_PROPERTY(int allCategories READ allCategoryBits CONSTANT)
     Q_PROPERTY(int starlinkCount READ starlinkCount NOTIFY catalogChanged)
     Q_PROPERTY(QVariantMap detail READ detail NOTIFY changed)
     Q_PROPERTY(QVariantMap clock READ clock NOTIFY changed)
@@ -41,6 +44,10 @@ class Globe : public QQuickItem {
     Globe();
     MapItem *earthMap() const { return map; }
     void setEarthMap(MapItem *item);
+    int featuredCategories() const { return sky::featured; }
+    int allCategoryBits() const { return sky::allCategories; }
+    QVariantList categories() const;
+    Q_INVOKABLE QVariantMap categoryAt(int category, int index) const;
     int starlinkCount() const { return int(starlinks.size()); }
     Q_INVOKABLE QVariantMap starlinkAt(int index) const;
     void geometryChange(const QRectF &geometry, const QRectF &old) override;
@@ -85,7 +92,7 @@ class Globe : public QQuickItem {
     int filteredCount() const;
     int count() const { return int(objects.size()) - naturalCount; }
     Q_INVOKABLE void select(int index, bool center = true);
-    Q_INVOKABLE void filter(int group, int layers);
+    Q_INVOKABLE void filter(int categories, int layers);
     Q_INVOKABLE QVariantList search(QString text) const;
     bool moving() const { return motion != Idle; }
     Q_INVOKABLE void advance(double seconds);
@@ -172,7 +179,7 @@ class Globe : public QQuickItem {
     double extent = 0;
     std::vector<std::pair<QRectF, int>> captions;
     QString message, root, cache, source;
-    QStringList groups = {"精选", "全部", "空间站", "导航", "气象", "对地观测", "科学", "通信", "其他"};
+    std::array<std::vector<int>, sky::Starlink> categoryRows;
     QVariantList list, passes;
     QImage moon;
     QPointer<MapItem> map;
@@ -186,7 +193,7 @@ class Globe : public QQuickItem {
     int satelliteCount = 0;
     double start = 0, offset = 0, median = 0, lon = 0, lat = 0, zoom = 1;
     int naturalCount = 0;
-    int rate = 1, selected = -1, layers = 31, group = 0;
+    int rate = 1, selected = -1, layers = 31, categoryMask = sky::featured;
     bool tracking = false, actual = false, replay = false, offline = false, live = true;
     QElapsedTimer elapsed;
     QTimer timer;

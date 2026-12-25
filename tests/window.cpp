@@ -60,7 +60,7 @@ class WindowTest : public QObject {
         };
         for (Scene scene : {Scene{0, 30, 1}, {0, 30, 3}, {0, 0, 1}, {0, 31, 1}, {0, 32, 1}, {1, 63, 1}}) {
             g->freeze(1798124400);
-            g->filter(scene.group, scene.mask);
+            g->filter(scene.group ? sky::allCategories : sky::featured, scene.mask);
             if (scene.mask & 1)
                 g->select(g->search("25544").first().toMap()["idx"].toInt(), false);
             g->frameView(scene.mask != 32 && scene.group != 1);
@@ -98,6 +98,92 @@ class WindowTest : public QObject {
                     << "zoom" << scene.zoom << "ms p50/p95" << ms[samples / 2] << ms[samples * 95 / 100] << "fps"
                     << samples * 1000. / std::accumulate(ms.begin(), ms.end(), 0.);
         }
+    }
+    void categories() {
+        QQmlApplicationEngine engine;
+        engine.load(QUrl("qrc:/src/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        win->resize(1360, 850);
+        QVERIFY(QTest::qWaitForWindowExposed(win));
+        auto g = win->findChild<Globe *>();
+        QVERIFY(g && g->earthMap());
+        QTRY_VERIFY_WITH_TIMEOUT(g->earthMap()->renderedFrames() > 0, 15000);
+        g->freeze(1798124400);
+        const auto items = g->categories();
+        auto count = [&](sky::Category id) { return items[id].toMap()["count"].toInt(); };
+        const int initial = g->filteredCount();
+        auto capture = [&](QString name) {
+            QTest::qWait(220);
+            QVERIFY(win->grabWindow().save(name + ".png"));
+        };
+        capture("layers");
+        click("layer0", .3);
+        QVERIFY(g->detail().isEmpty());
+        capture("categories");
+        click("clearCategories");
+        QCOMPARE(g->filteredCount(), 0);
+        click("section导航" + QString::number(sky::Beidou));
+        QCOMPARE(win->property("activeBits").toInt(), sky::navigation);
+        click("section导航" + QString::number(sky::Beidou));
+        QCOMPARE(g->filteredCount(), 0);
+        click("toggle北斗");
+        click("toggleGPS");
+        const int nav = count(sky::Beidou) + count(sky::GPS);
+        QCOMPARE(g->filteredCount(), nav);
+        click("browse北斗");
+        QCOMPARE(find(win->contentItem(), "categoryMembers")->property("count").toInt(), count(sky::Beidou));
+        click("onlyCategory");
+        QCOMPARE(g->filteredCount(), count(sky::Beidou));
+        click("member0");
+        QTRY_VERIFY(!g->moving());
+        QCOMPARE(g->detail()["group"].toString(), QString("北斗"));
+        click("showCatalog");
+        capture("beidou");
+        click("currentSwitch");
+        QVERIFY(g->detail().isEmpty());
+        click("backCategories");
+        click("featuredCategories");
+        QCOMPARE(g->filteredCount(), initial);
+        click("backCategories");
+        click("toggle5");
+        click("layer0", .3);
+        click("clearCategories");
+        QCOMPARE(g->filteredCount(), g->starlinkCount());
+        click("toggle空间站");
+        QCOMPARE(g->filteredCount(), g->starlinkCount() + count(sky::Station));
+        click("browse空间站");
+        click("onlyCategory");
+        QCOMPARE(g->filteredCount(), count(sky::Station));
+        click("backCategories");
+        win->resize(507, 768);
+        QTRY_VERIFY(!win->property("catalogShown").toBool());
+        click("showCatalog");
+        auto scroll = find(win->contentItem(), "categoryList");
+        QVERIFY(scroll && scroll->isVisible());
+        auto viewport = scroll->mapRectToScene(scroll->boundingRect());
+        auto link = find(win->contentItem(), "toggle千帆");
+        QVERIFY(link);
+        for (int i = 0; i < 15 && !viewport.contains(link->mapRectToScene(link->boundingRect())); ++i) {
+            wheel(viewport.center().toPoint(), -120);
+            QTest::qWait(140);
+        }
+        QTest::qWait(300);
+        QVERIFY(scroll->property("contentY").toReal() > 0);
+        QVERIFY(viewport.contains(link->mapRectToScene(link->boundingRect())));
+        click("toggle千帆");
+        QCOMPARE(g->filteredCount(), count(sky::Station) + count(sky::Qianfan));
+        capture("communications");
+        click("browse千帆");
+        click("member0");
+        QTRY_VERIFY(!g->moving());
+        QCOMPARE(g->detail()["group"].toString(), QString("千帆"));
+        click("showCatalog");
+        click("search");
+        for (auto key : {Qt::Key_G, Qt::Key_P, Qt::Key_S, Qt::Key_Return})
+            QTest::keyClick(win, key);
+        QTRY_COMPARE(g->detail()["group"].toString(), QString("GPS"));
+        QCOMPARE(g->filteredCount(), count(sky::Station) + count(sky::Qianfan) + count(sky::GPS));
     }
     void adaptive() {
         QQmlApplicationEngine engine;
@@ -195,7 +281,7 @@ class WindowTest : public QObject {
             QVERIFY(driver);
             driver->setProperty("running", false);
             win->setProperty("mask", 63);
-            g->filter(0, 63);
+            g->filter(sky::featured, 63);
             g->flyTo(g->search("66113").first().toMap()["idx"].toInt());
             for (int i = 0; i < 139; ++i) {
                 if (i == 47)
@@ -441,7 +527,7 @@ class WindowTest : public QObject {
         QTRY_COMPARE(g->detail()["code"].toString(), QString("44714"));
         QTRY_VERIFY(!g->moving());
         QVERIFY(!g->overview());
-        QCOMPARE(win->property("category").toInt(), 0);
+        QCOMPARE(win->property("categoriesOn").toInt(), sky::featured);
         QCOMPARE(win->property("mask").toInt(), 63);
         click("showCatalog");
         click("allLayers");
@@ -488,10 +574,9 @@ class WindowTest : public QObject {
         QTRY_COMPARE(g->detail()["code"].toString(), QString("101778"));
         QTRY_VERIFY(!g->moving());
         click("showCatalog");
-        click("filter");
-        QTest::keyClick(win, Qt::Key_Home);
-        QTest::keyClick(win, Qt::Key_Down);
-        QTest::keyClick(win, Qt::Key_Return);
+        click("layer0", .3);
+        click("allCategories");
+        click("backCategories");
         QTRY_COMPARE(g->filteredCount(), g->count() - g->starlinkCount());
         click("toggle5");
         QTRY_COMPARE(g->filteredCount(), g->count());
@@ -506,9 +591,9 @@ class WindowTest : public QObject {
             g->pan(110, 0);
             QVERIFY(!win->grabWindow().isNull());
         }
-        g->filter(0, 0);
+        g->filter(sky::featured, 0);
         QVERIFY(!win->grabWindow().isNull());
-        g->filter(1, 63);
+        g->filter(sky::allCategories, 63);
         g->select(2);
         QVERIFY(!win->grabWindow().isNull());
         QVERIFY(g->verifyPick());

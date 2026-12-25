@@ -10,27 +10,92 @@ QByteArray read(QString path) {
     return f.open(QFile::ReadOnly) ? f.readAll() : QByteArray();
 }
 
-static QString classify(const QString &n) {
-    if (n.startsWith("ISS (") || n.startsWith("CSS ("))
-        return "空间站";
+const CategoryInfo &categoryInfo(Category category) {
+    static const CategoryInfo info[] = {{"空间站", "任务", "", "orbit"},
+                                        {"气象", "任务", "天气", "sun"},
+                                        {"对地观测", "任务", "遥感", "earth"},
+                                        {"科学探测", "任务", "天文", "focus"},
+                                        {"北斗", "导航", "BDS", "position"},
+                                        {"GPS", "导航", "全球定位", "position"},
+                                        {"伽利略", "导航", "Galileo", "position"},
+                                        {"格洛纳斯", "导航", "GLONASS", "position"},
+                                        {"区域导航", "导航", "", "position"},
+                                        {"千帆", "通信", "Qianfan", "sat"},
+                                        {"互联网低轨", "通信", "Hulianwang", "sat"},
+                                        {"OneWeb", "通信", "一网", "sat"},
+                                        {"Kuiper", "通信", "柯伊伯", "sat"},
+                                        {"铱星", "通信", "Iridium", "sat"},
+                                        {"其他通信", "通信", "", "sat"},
+                                        {"近地轨道", "用途未明 · 按轨道", "LEO", "ellipse"},
+                                        {"地球同步轨道", "用途未明 · 按轨道", "GSO", "ellipse"},
+                                        {"其余轨道", "用途未明 · 按轨道", "", "ellipse"},
+                                        {"星链", "通信", "Starlink", "starlink"}};
+    static_assert(std::size(info) == Starlink + 1);
+    return info[category];
+}
+
+QString Body::orbitName() const {
+    const double low = sat.altp * sat.radiusearthkm, high = sat.alta * sat.radiusearthkm;
+    const double period = 2 * M_PI / sat.no_kozai;
+    return high < 2000                       ? "近地轨道"
+           : std::abs(period - 1436.07) < 15 ? "地球同步轨道"
+           : low > 35786                     ? "高地球轨道"
+           : high < 35786 && low >= 2000     ? "中地球轨道"
+                                             : "椭圆轨道";
+}
+
+// GP records have no mission field. Match known names conservatively and leave unknowns searchable.
+static Category classify(const Body &body) {
+    const QString n = body.name.toUpper();
+    auto starts = [&](std::initializer_list<const char *> prefixes) {
+        for (auto p : prefixes)
+            if (n.startsWith(QLatin1StringView(p)))
+                return true;
+        return false;
+    };
     if (n.startsWith("STARLINK"))
-        return "星链";
-    for (auto prefix : {"BEIDOU", "NAVSTAR", "GALILEO", "QZS", "GSAT0", "COSMOS (GLONASS"})
-        if (n.contains(prefix))
-            return "导航";
-    for (auto prefix : {"FENGYUN", "GOES ", "METEOSAT", "HIMAWARI", "NOAA ", "TIANMU", "METOP"})
-        if (n.startsWith(prefix))
-            return "气象";
-    for (auto prefix : {"SENTINEL", "LANDSAT", "FLOCK", "JILIN", "TERRA (", "AQUA (", "GAOFEN", "WORLDVIEW"})
-        if (n.startsWith(prefix))
-            return "对地观测";
-    for (auto prefix : {"HST", "SWIFT", "CHANDRA", "TESS", "NUSTAR", "IXPE", "XMM-NEWTON"})
-        if (n.startsWith(prefix))
-            return "科学";
-    for (auto prefix : {"ONEWEB", "KUIPER", "QIANFAN", "HULIANWANG", "IRIDIUM", "INTELSAT", "EUTELSAT"})
-        if (n.startsWith(prefix))
-            return "通信";
-    return "其他";
+        return Starlink;
+    if (starts({"ISS (", "CSS ("}))
+        return Station;
+    if (n.startsWith("BEIDOU"))
+        return Beidou;
+    if (n.startsWith("NAVSTAR"))
+        return GPS;
+    if (n.contains("GALILEO") || n.startsWith("GSAT0"))
+        return Galileo;
+    if (n.contains("GLONASS"))
+        return Glonass;
+    if (starts({"QZS", "IRNSS", "NVS-"}))
+        return Regional;
+    if (starts({"FENGYUN", "GOES ", "METEOSAT", "HIMAWARI", "NOAA ", "TIANMU", "METOP", "SUOMI NPP", "JPSS-"}))
+        return Weather;
+    if (starts({"SENTINEL", "LANDSAT", "FLOCK", "JILIN", "TERRA (", "AQUA (", "GAOFEN", "WORLDVIEW", "YAOGAN",
+                "ICEYE", "SKYSAT", "PELICAN-", "CARTOSAT", "SUPERVIEW", "NUSAT-", "HAIYANG", "TIANHUI",
+                "CAPELLA-"}))
+        return EarthObservation;
+    if (starts({"HST", "SWIFT", "CHANDRA", "TESS", "NUSTAR", "IXPE", "XMM-NEWTON", "XMM (", "XRISM", "FERMI ",
+                "NICER ", "EINSTEIN PROBE"}))
+        return Science;
+    if (n.startsWith("QIANFAN"))
+        return Qianfan;
+    if (n.startsWith("HULIANWANG"))
+        return Hulianwang;
+    if (n.startsWith("ONEWEB"))
+        return OneWeb;
+    if (n.startsWith("KUIPER"))
+        return Kuiper;
+    if (n.startsWith("IRIDIUM"))
+        return Iridium;
+    if (starts({"INTELSAT", "EUTELSAT", "GLOBALSTAR", "INMARSAT", "ORBCOMM", "SES-", "O3B ", "O3B-", "ECHOSTAR",
+                "ASTRA ", "JCSAT", "TDRS ", "TIANLIAN", "ZHONGXING", "CHINASAT", "TELSTAR ", "VIASAT", "APSTAR",
+                "ASIASAT"}))
+        return Communication;
+    const auto orbit = body.orbitName();
+    if (orbit == "近地轨道")
+        return UnknownLow;
+    if (orbit == "地球同步轨道")
+        return UnknownSync;
+    return UnknownOther;
 }
 
 Fleet parse(const QByteArray &csv) {
@@ -60,7 +125,6 @@ Fleet parse(const QByteArray &csv) {
             std::abs(v[14]) > 100)
             continue;
         Body b{Satellite, QString::fromUtf8(f[0]), QString::number(id), {}};
-        b.group = classify(b.name);
         b.designator = QString::fromLatin1(f[1]);
         b.epoch = dt.toMSecsSinceEpoch() / 1000.;
         b.i = v[5];
@@ -71,6 +135,8 @@ Fleet parse(const QByteArray &csv) {
                             v[3] * rad / 4, v[6] * rad, b.sat);
         if (b.sat.error)
             continue;
+        b.category = classify(b);
+        b.group = categoryInfo(b.category).name;
         ids.insert(id);
         epochs.push_back(b.epoch);
         result.rows.push_back(std::move(b));

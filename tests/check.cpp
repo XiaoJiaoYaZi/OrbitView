@@ -1,9 +1,65 @@
 #include "globe.h"
 #include <QtTest>
+#include <map>
 using namespace sky;
 class Check : public QObject {
     Q_OBJECT
   private slots:
+    void categories() {
+        Globe g;
+        const auto rows = g.categories();
+        QCOMPARE(rows.size(), int(Starlink));
+        QSet<int> unique;
+        int defaultCount = 0;
+        for (int i = 0; i < rows.size(); ++i) {
+            const auto item = rows[i].toMap();
+            const auto n = item["count"].toInt();
+            QVERIFY((item["sectionBits"].toInt() & (1 << i)) != 0);
+            QVERIFY(n > 0);
+            QCOMPARE(item["bit"].toInt(), 1 << i);
+            if (featured & (1 << i))
+                defaultCount += n;
+            g.filter(1 << i, 1);
+            QCOMPARE(g.filteredCount(), n);
+            for (int j = 0; j < n; ++j) {
+                auto sat = g.categoryAt(i, j);
+                int idx = sat["idx"].toInt();
+                QVERIFY(!unique.contains(idx));
+                unique.insert(idx);
+                QCOMPARE(sat["kind"].toInt(), 0);
+                QCOMPARE(sat["group"], item["name"]);
+                QCOMPARE(sat["categoryBit"].toInt(), 1 << i);
+            }
+            QVERIFY(g.categoryAt(i, n).isEmpty());
+        }
+        QCOMPARE(unique.size() + g.starlinkCount(), g.count());
+        QVERIFY(g.categoryAt(-1, 0).isEmpty());
+        QVERIFY(g.categoryAt(Starlink, 0).isEmpty());
+        QVERIFY(g.categoryAt(0, -1).isEmpty());
+        g.filter(featured, 1);
+        QCOMPARE(g.filteredCount(), defaultCount);
+        for (const auto &pair : std::map<QString, Category>{{"25544", Station},
+                                                            {"20580", Science},
+                                                            {"北斗", Beidou},
+                                                            {"gps", GPS},
+                                                            {"格洛纳斯", Glonass},
+                                                            {"千帆", Qianfan},
+                                                            {"OneWeb", OneWeb},
+                                                            {"柯伊伯", Kuiper}}) {
+            const auto matches = g.search(pair.first);
+            QVERIFY(!matches.empty());
+            QCOMPARE(matches.first().toMap()["categoryBit"].toInt(), bit(pair.second));
+        }
+        g.filter(bit(GPS) | bit(Beidou), 33);
+        QCOMPARE(g.filteredCount(),
+                 rows[GPS].toMap()["count"].toInt() + rows[Beidou].toMap()["count"].toInt() + g.starlinkCount());
+        g.select(g.categoryAt(GPS, 0)["idx"].toInt(), false);
+        g.follow();
+        QVERIFY(g.clock()["following"].toBool());
+        g.filter(bit(Beidou), 33);
+        QVERIFY(!g.clock()["following"].toBool());
+        QVERIFY(g.detail().isEmpty());
+    }
     void satellites() {
         auto f = parse(read(":/assets/active.csv"));
         QVERIFY(f.rows.size() > 16000);
@@ -131,7 +187,7 @@ class Check : public QObject {
     void satelliteFacts() {
         Globe g;
         g.freeze(1798124400);
-        g.filter(1, 63);
+        g.filter(sky::allCategories, 63);
         g.select(g.search("66113").first().toMap()["idx"].toInt());
         const auto sat = g.detail();
         QCOMPARE(sat["designator"], "2025-236AD");
@@ -188,26 +244,26 @@ class Check : public QObject {
         QCOMPARE(g.search("101778").first().toMap()["name"].toString(), "LOXSAT");
         const int n = g.starlinkCount();
         QVERIFY(n > 10000);
-        g.filter(1, 1);
+        g.filter(sky::allCategories, 1);
         QCOMPARE(g.filteredCount(), g.count() - n);
         const auto first = g.starlinkAt(0);
         QCOMPARE(first["kind"].toInt(), 5);
         QVERIFY(g.starlinkAt(n).isEmpty());
-        g.filter(2, 32);
+        g.filter(sky::bit(sky::Station), 32);
         QCOMPARE(g.filteredCount(), n);
         g.select(first["idx"].toInt());
         g.follow();
         QVERIFY(g.clock()["following"].toBool());
-        g.filter(2, 1);
+        g.filter(sky::bit(sky::Station), 1);
         QVERIFY(g.detail().isEmpty());
         QVERIFY(!g.clock()["following"].toBool());
-        g.filter(1, 63);
+        g.filter(sky::allCategories, 63);
         QCOMPARE(g.filteredCount(), g.count());
         g.select(2);
         QCOMPARE(g.detail()["name"].toString(), "哈雷彗星");
         g.follow();
         QVERIFY(g.clock()["following"].toBool());
-        g.filter(0, 1);
+        g.filter(sky::featured, 1);
         QVERIFY(g.detail().isEmpty());
         g.seek(3900);
         QCOMPARE(g.clock()["offset"].toDouble(), 3600.);

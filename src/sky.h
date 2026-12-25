@@ -9,6 +9,38 @@
 namespace sky {
 constexpr double rad = 0.017453292519943295, au = 149597870.7, earth = 6371.;
 enum Kind { Satellite, Sun, Moon, Comet, Asteroid };
+// Each non-Starlink satellite belongs to exactly one category. Starlink has its own layer.
+enum Category {
+    Station,
+    Weather,
+    EarthObservation,
+    Science,
+    Beidou,
+    GPS,
+    Galileo,
+    Glonass,
+    Regional,
+    Qianfan,
+    Hulianwang,
+    OneWeb,
+    Kuiper,
+    Iridium,
+    Communication,
+    UnknownLow,
+    UnknownSync,
+    UnknownOther,
+    Starlink
+};
+constexpr int bit(Category id) {
+    return 1 << id;
+}
+constexpr int allCategories = bit(Starlink) - 1;
+constexpr int navigation = bit(Beidou) | bit(GPS) | bit(Galileo) | bit(Glonass) | bit(Regional);
+constexpr int featured = bit(Station) | bit(Weather) | bit(Science) | navigation;
+struct CategoryInfo {
+    QString name, section, aliases, icon;
+};
+const CategoryInfo &categoryInfo(Category category);
 struct Position {
     QVector3D direction; // Unit ECEF, X on Greenwich equator, Z north
     double km = 0, speed = 0, solarAu = 0;
@@ -21,6 +53,8 @@ struct Body {
     double epoch = 0, a = 0, e = 0, i = 0, node = 0, w = 0, tp = 0;
     elsetrec sat{};
     QString designator;
+    Category category = UnknownOther;
+    QString orbitName() const;
     Position at(double utc) const;
 };
 // Rotate all samples into the same equatorial frame before projecting an arc.

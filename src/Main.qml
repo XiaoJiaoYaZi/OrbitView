@@ -18,8 +18,32 @@ ApplicationWindow {
     readonly property color muted: "#acbbd2"
     readonly property color cyan: "#83f4db"
     readonly property var icons: ["sat", "sun", "moon", "comet", "rock", "starlink"]
-    readonly property var names: ["其他卫星", "太阳", "月亮", "彗星", "小行星", "星链"]
-    readonly property var groups: ["精选", "全部", "空间站", "导航", "气象", "对地观测", "科学", "通信", "其他"]
+    readonly property var names: ["卫星分类", "太阳", "月亮", "彗星", "小行星", "星链"]
+    readonly property var categories: globe.categories
+    readonly property int activeBits: (mask & 1) ? categoriesOn : 0
+    readonly property int activeCount: globe.filteredCount - ((mask & 32) ? globe.starlinkCount : 0)
+    property int categoriesOn: globe.featuredCategories
+    property bool browsing: false
+    property int categoryIndex: -1
+    readonly property var currentCategory: categories[categoryIndex] || ({})
+    function setCategories(bits) {
+        if (bits) {
+            categoriesOn = bits;
+            mask |= 1;
+        } else {
+            mask &= ~1;
+        }
+        filter();
+    }
+    function backCategories() {
+        if (categoryIndex >= 0)
+            categoryIndex = -1;
+        else
+            browsing = false;
+    }
+    function numberText(n) {
+        return n.toLocaleString(Qt.locale("en_US"), "f", 0);
+    }
     readonly property var info: globe.detail
     readonly property var time: globe.clock
     readonly property bool compact: contentItem.width < 1080
@@ -44,7 +68,6 @@ ApplicationWindow {
             query.forceActiveFocus();
     }
     property int mask: 31
-    property int category: 0
     property int savedLayers: 31
     property bool savedOverview: true
     property int catalogRevision: 0
@@ -72,6 +95,11 @@ ApplicationWindow {
     property var shortcuts: []
     property int quickKind: -1
     function jump(kind) {
+        if (kind === 0) {
+            browsing = true;
+            categoryIndex = -1;
+            return;
+        }
         let matches = kind === 5 ? (globe.starlinkCount ? [globe.starlinkAt(0)] : []) : shortcuts.filter(o => o.kind === kind);
         if (!matches.length)
             return;
@@ -81,7 +109,7 @@ ApplicationWindow {
         choose(matches[0]);
     }
     function filter() {
-        globe.filter(category, mask);
+        globe.filter(categoriesOn, mask);
     }
     function choose(item) {
         if (!item || item.idx === undefined)
@@ -90,9 +118,9 @@ ApplicationWindow {
             quickKind = item.kind === 5 ? 5 : -1;
             flybys = false;
         }
+        if (item.kind === 0)
+            categoriesOn = activeBits | item.categoryBit;
         mask |= 1 << item.kind;
-        if (item.kind === 0 && category !== 1 && groups[category] !== item.group && !(category === 0 && ["空间站", "导航", "科学", "气象"].includes(item.group)))
-            category = groups.indexOf(item.group);
         filter();
         if (compact)
             browserOpen = false;
@@ -122,6 +150,8 @@ ApplicationWindow {
                 legendOpen = false;
             else if (query.text.length)
                 query.clear();
+            else if (browsing && catalogShown)
+                backCategories();
             else if (compact && browserOpen)
                 browserOpen = false;
             else
@@ -151,6 +181,37 @@ ApplicationWindow {
         height: 1
         color: "#21e4efff"
         width: parent.width
+    }
+    component LayerSwitch: AbstractButton {
+        id: control
+        required property bool active
+        implicitWidth: 46
+        implicitHeight: 44
+        Accessible.role: Accessible.CheckBox
+        Accessible.checked: active
+        contentItem: Item {
+            Rectangle {
+                anchors.centerIn: parent
+                width: 38
+                height: 23
+                radius: 12
+                color: control.active ? "#44d6b1" : "#42a2b2c9"
+                border.color: control.visualFocus ? win.cyan : "transparent"
+                Rectangle {
+                    x: control.active ? 17 : 2
+                    y: 2
+                    width: 19
+                    height: 19
+                    radius: 10
+                    color: "white"
+                    Behavior on x {
+                        NumberAnimation {
+                            duration: 120
+                        }
+                    }
+                }
+            }
+        }
     }
     component CatalogRow: AbstractButton {
         id: entry
@@ -405,7 +466,7 @@ ApplicationWindow {
                 }
             }
             ColumnLayout {
-                visible: !query.text.length
+                visible: !query.text.length && !win.browsing
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 0
@@ -416,7 +477,7 @@ ApplicationWindow {
                     ToolKey {
                         id: fold
                         objectName: "foldLayers"
-                        property bool opened: win.contentItem.height >= 645
+                        property bool opened: true
                         glyph: "layers"
                         text: "图层"
                         flatStyle: true
@@ -466,7 +527,7 @@ ApplicationWindow {
                         onClicked: jump(index)
                         ToolTip.visible: hovered && !toggle.hovered
                         ToolTip.delay: 500
-                        ToolTip.text: "定位" + names[index] + "并查看列表"
+                        ToolTip.text: index === 0 ? "查看卫星分类" : "定位" + names[index] + "并查看列表"
                         background: Rectangle {
                             radius: 14
                             color: layer.hovered ? "#17ffffff" : "transparent"
@@ -488,95 +549,29 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                             }
                             Caption {
-                                text: [(globe.count - globe.starlinkCount).toLocaleString(Qt.locale("en_US"), "f", 0), "", "", shortcuts.filter(o => o.kind === 3).length, shortcuts.filter(o => o.kind === 4).length, globe.starlinkCount.toLocaleString(Qt.locale("en_US"), "f", 0)][layer.index]
+                                text: [win.numberText(win.activeCount) + " / " + win.numberText(globe.count - globe.starlinkCount), "", "", shortcuts.filter(o => o.kind === 3).length, shortcuts.filter(o => o.kind === 4).length, globe.starlinkCount.toLocaleString(Qt.locale("en_US"), "f", 0)][layer.index]
                                 font.weight: Font.Medium
                                 font.pixelSize: 13
                             }
-                            AbstractButton {
+                            Glyph {
+                                visible: layer.index === 0
+                                icon: "arrow"
+                                extent: 13
+                            }
+                            LayerSwitch {
                                 id: toggle
                                 objectName: "toggle" + layer.index
-                                implicitWidth: 46
-                                implicitHeight: 44
+                                active: layer.on
                                 Accessible.name: "显示" + names[layer.index]
-                                checkable: false
                                 onClicked: {
                                     mask ^= 1 << layer.index;
                                     filter();
-                                }
-                                contentItem: Item {
-                                    Rectangle {
-                                        anchors.centerIn: parent
-                                        width: 38
-                                        height: 23
-                                        radius: 12
-                                        color: layer.on ? "#44d6b1" : "#42a2b2c9"
-                                        Rectangle {
-                                            x: layer.on ? 17 : 2
-                                            y: 2
-                                            width: 19
-                                            height: 19
-                                            radius: 10
-                                            color: "white"
-                                            Behavior on x {
-                                                NumberAnimation {
-                                                    duration: 120
-                                                }
-                                            }
-                                        }
-                                    }
                                 }
                             }
                             Item {
                                 width: 1
                             }
                         }
-                    }
-                }
-                ComboBox {
-                    id: combo
-                    visible: fold.opened
-                    objectName: "filter"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 44
-                    Layout.topMargin: 8
-                    model: groups
-                    currentIndex: category
-                    onActivated: {
-                        category = currentIndex;
-                        mask |= 1;
-                        filter();
-                    }
-                    background: Rectangle {
-                        radius: 14
-                        color: "#54071222"
-                        border.color: "#25dbeaff"
-                    }
-                    contentItem: Caption {
-                        leftPadding: 9
-                        verticalAlignment: Text.AlignVCenter
-                        text: ((mask & 1) ? "分类  " + groups[category] : (mask & 32) ? "仅星链" : "卫星已关闭") + "     ·     " + globe.filteredCount.toLocaleString(Qt.locale("en_US"), "f", 0) + " 颗"
-                        color: ink
-                    }
-                    indicator: Glyph {
-                        x: combo.width - 29
-                        anchors.verticalCenter: parent.verticalCenter
-                        icon: "down"
-                        extent: 16
-                    }
-                    delegate: ItemDelegate {
-                        required property string modelData
-                        width: combo.width
-                        height: 44
-                        text: modelData
-                        palette.text: ink
-                        background: Rectangle {
-                            color: parent.highlighted ? "#1b4050" : "#102338"
-                        }
-                    }
-                    popup.background: Rectangle {
-                        color: "#102338"
-                        radius: 14
-                        border.color: "#37516d"
                     }
                 }
                 Separator {
@@ -683,6 +678,205 @@ ApplicationWindow {
                 }
             }
             ColumnLayout {
+                visible: win.browsing && !query.text.length
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.topMargin: 8
+                spacing: 6
+                RowLayout {
+                    spacing: 3
+                    ToolKey {
+                        objectName: "backCategories"
+                        glyph: "back"
+                        hint: win.categoryIndex < 0 ? "返回图层" : "返回卫星分类"
+                        flatStyle: true
+                        onClicked: win.backCategories()
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        text: win.categoryIndex < 0 ? "卫星分类" : win.currentCategory.name || ""
+                        color: win.ink
+                        font.pixelSize: 17
+                        font.weight: Font.DemiBold
+                    }
+                    Caption {
+                        text: win.categoryIndex < 0 ? win.numberText(win.activeCount) + " 颗已显示" : win.numberText(win.currentCategory.count || 0) + " 颗"
+                        color: win.cyan
+                    }
+                }
+                RowLayout {
+                    visible: win.categoryIndex < 0
+                    spacing: 6
+                    Repeater {
+                        model: [
+                            {
+                                title: "精选",
+                                bits: globe.featuredCategories,
+                                key: "featured"
+                            },
+                            {
+                                title: "全选",
+                                bits: globe.allCategories,
+                                key: "all"
+                            },
+                            {
+                                title: "清空",
+                                bits: 0,
+                                key: "clear"
+                            }
+                        ]
+                        delegate: ToolKey {
+                            required property var modelData
+                            objectName: modelData.key + "Categories"
+                            text: modelData.title
+                            active: win.activeBits === modelData.bits
+                            Layout.fillWidth: true
+                            onClicked: win.setCategories(modelData.bits)
+                        }
+                    }
+                }
+                Flickable {
+                    id: categoryList
+                    objectName: "categoryList"
+                    visible: win.categoryIndex < 0
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    contentWidth: width
+                    contentHeight: categoryRows.height
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {
+                        width: 4
+                    }
+                    Column {
+                        id: categoryRows
+                        width: categoryList.width - 5
+                        Repeater {
+                            model: win.categories
+                            delegate: Column {
+                                id: groupRow
+                                required property var modelData
+                                required property int index
+                                width: categoryRows.width
+                                RowLayout {
+                                    visible: groupRow.index === 0 || win.categories[groupRow.index - 1].section !== groupRow.modelData.section
+                                    width: parent.width
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        text: groupRow.modelData.section
+                                        font.weight: Font.DemiBold
+                                    }
+                                    ToolKey {
+                                        readonly property int bits: groupRow.modelData.sectionBits
+                                        readonly property bool allOn: (win.activeBits & bits) === bits
+                                        objectName: "section" + groupRow.modelData.section + groupRow.index
+                                        text: allOn ? "清除此组" : "全选此组"
+                                        textTint: win.cyan
+                                        flatStyle: true
+                                        onClicked: win.setCategories(allOn ? win.activeBits & ~bits : win.activeBits | bits)
+                                    }
+                                }
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 6
+                                    AbstractButton {
+                                        id: browseGroup
+                                        objectName: "browse" + groupRow.modelData.name
+                                        Accessible.name: groupRow.modelData.name + "卫星列表"
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 46
+                                        enabled: groupRow.modelData.count > 0
+                                        onClicked: {
+                                            win.categoryIndex = groupRow.index;
+                                            members.positionViewAtBeginning();
+                                        }
+                                        background: Rectangle {
+                                            radius: 14
+                                            color: browseGroup.down || browseGroup.visualFocus ? "#3457eccf" : browseGroup.hovered ? "#16ffffff" : "transparent"
+                                        }
+                                        contentItem: RowLayout {
+                                            spacing: 8
+                                            Glyph {
+                                                Layout.leftMargin: 5
+                                                icon: groupRow.modelData.icon
+                                                extent: 18
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: groupRow.modelData.name
+                                                color: win.ink
+                                                font.pixelSize: 14
+                                            }
+                                            Caption {
+                                                text: win.numberText(groupRow.modelData.count)
+                                            }
+                                            Glyph {
+                                                icon: "arrow"
+                                                extent: 13
+                                            }
+                                        }
+                                    }
+                                    LayerSwitch {
+                                        objectName: "toggle" + groupRow.modelData.name
+                                        Accessible.name: "显示" + groupRow.modelData.name
+                                        active: !!(win.activeBits & groupRow.modelData.bit)
+                                        enabled: groupRow.modelData.count > 0
+                                        onClicked: win.setCategories(win.activeBits ^ groupRow.modelData.bit)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Caption {
+                    visible: win.categoryIndex < 0
+                    text: "星链在图层中单独控制"
+                }
+                RowLayout {
+                    visible: win.categoryIndex >= 0
+                    ToolKey {
+                        objectName: "onlyCategory"
+                        text: "仅此分类"
+                        active: win.activeBits === win.currentCategory.bit && !(mask & 32)
+                        onClicked: {
+                            mask &= ~32;
+                            win.setCategories(win.currentCategory.bit);
+                        }
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                    }
+                    Caption {
+                        text: "显示"
+                    }
+                    LayerSwitch {
+                        objectName: "currentSwitch"
+                        Accessible.name: "显示当前分类"
+                        active: !!(win.activeBits & win.currentCategory.bit)
+                        onClicked: win.setCategories(win.activeBits ^ win.currentCategory.bit)
+                    }
+                }
+                ListView {
+                    id: members
+                    objectName: "categoryMembers"
+                    visible: win.categoryIndex >= 0
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: win.currentCategory.count || 0
+                    delegate: CatalogRow {
+                        required property int index
+                        objectName: "member" + index
+                        width: members.width
+                        itemData: win.catalogRevision ? globe.categoryAt(win.categoryIndex, index) : ({})
+                    }
+                    ScrollBar.vertical: ScrollBar {
+                        width: 4
+                    }
+                }
+            }
+            ColumnLayout {
                 visible: !!query.text.length
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -705,12 +899,12 @@ ApplicationWindow {
                 }
             }
             Separator {
-                visible: !win.shortLayout || !fold.opened
+                visible: !win.browsing && (!win.shortLayout || !fold.opened)
                 Layout.topMargin: 8
                 Layout.fillWidth: true
             }
             RowLayout {
-                visible: !win.shortLayout || !fold.opened
+                visible: !win.browsing && (!win.shortLayout || !fold.opened)
                 Layout.topMargin: 5
                 Column {
                     Layout.fillWidth: true

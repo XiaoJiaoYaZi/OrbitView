@@ -178,10 +178,14 @@ void Globe::load(Fleet fleet) {
     for (auto &b : fleet.rows)
         if (std::abs(b.epoch - start) <= 3 * 86400 && b.at(start).km > 0)
             objects.push_back(std::move(b));
+    for (auto &rows : categoryRows)
+        rows.clear();
     starlinks.clear();
     for (int i = naturalCount; i < int(objects.size()); ++i)
-        if (objects[i].group == "星链")
+        if (objects[i].category == Starlink)
             starlinks.push_back(i);
+        else
+            categoryRows[objects[i].category].push_back(i);
     positions.resize(objects.size());
     list.clear();
     for (int j = 0; j < naturalCount; ++j)
@@ -293,16 +297,37 @@ void Globe::fetchPasses() {
             save(path, bytes);
     });
 }
+QVariantList Globe::categories() const {
+    QVariantList result;
+    for (int i = 0; i < Starlink; ++i) {
+        const auto &info = categoryInfo(Category(i));
+        int sectionBits = 0;
+        for (int j = 0; j < Starlink; ++j)
+            if (categoryInfo(Category(j)).section == info.section)
+                sectionBits |= 1 << j;
+        result.append(QVariantMap{{"name", info.name},
+                                  {"section", info.section},
+                                  {"bit", 1 << i},
+                                  {"count", int(categoryRows[i].size())},
+                                  {"sectionBits", sectionBits},
+                                  {"icon", info.icon}});
+    }
+    return result;
+}
+QVariantMap Globe::categoryAt(int category, int index) const {
+    if (category < 0 || category >= Starlink || index < 0 || index >= int(categoryRows[category].size()))
+        return {};
+    return row(categoryRows[category][index]);
+}
 QVariantMap Globe::starlinkAt(int index) const {
     return index >= 0 && index < starlinkCount() ? row(starlinks[index]) : QVariantMap{};
 }
 QVariantMap Globe::row(int j) const {
     auto &o = objects[j];
-    return {{"idx", j},
-            {"name", o.name},
-            {"code", o.id},
-            {"kind", o.group == "星链" ? 5 : int(o.kind)},
-            {"group", o.group}};
+    return {
+        {"idx", j},         {"name", o.name},
+        {"code", o.id},     {"kind", o.category == Starlink ? 5 : int(o.kind)},
+        {"group", o.group}, {"categoryBit", o.kind == Satellite && o.category != Starlink ? bit(o.category) : 0}};
 }
 QVariantList Globe::search(QString query) const {
     auto q = query.trimmed();
@@ -313,23 +338,22 @@ QVariantList Globe::search(QString query) const {
         auto &o = objects[j];
         if (o.id.compare(q, Qt::CaseInsensitive) == 0 || o.name.compare(q, Qt::CaseInsensitive) == 0)
             matches.prepend(row(j));
-        else if (matches.size() < 40 && (o.name.contains(q, Qt::CaseInsensitive) ||
-                                         o.id.contains(q, Qt::CaseInsensitive) || o.group.contains(q)))
+        else if (matches.size() < 40 &&
+                 (o.name.contains(q, Qt::CaseInsensitive) || o.id.contains(q, Qt::CaseInsensitive) ||
+                  o.group.contains(q, Qt::CaseInsensitive) ||
+                  (o.kind == Satellite && (categoryInfo(o.category).section.contains(q) ||
+                                           categoryInfo(o.category).aliases.contains(q, Qt::CaseInsensitive)))))
             matches << row(j);
     }
     return matches;
 }
 bool Globe::enabled(int j) const {
     auto &o = objects[j];
-    if (o.group == "星链")
+    if (o.kind != Satellite)
+        return layers & (1 << o.kind);
+    if (o.category == Starlink)
         return layers & 32;
-    if (!(layers & (1 << o.kind)))
-        return false;
-    if (o.kind != Satellite || group == 1)
-        return true;
-    if (group == 0)
-        return o.group == "空间站" || o.group == "气象" || o.group == "导航" || o.group == "科学";
-    return o.group == groups[group];
+    return (layers & 1) && (categoryMask & bit(o.category));
 }
 void Globe::updateCamera() {
     syncEarth();
@@ -381,20 +405,20 @@ void Globe::rebuildFilter() {
         if (j < naturalCount)
             continue;
         ++satelliteCount;
-        auto &category = objects[j].group;
-        styles[j] = category == "空间站" ? 0
-                    : category == "导航" ? 1
-                    : category == "气象" ? 2
-                    : category == "星链" ? 3
-                                         : 4;
+        const auto category = objects[j].category;
+        styles[j] = category == Station            ? 0
+                    : (bit(category) & navigation) ? 1
+                    : category == Weather          ? 2
+                    : category == Starlink         ? 3
+                                                   : 4;
     }
     hits.clear();
     labelBox = {};
     captions.clear();
     update(); // Drop the previous scene node even when every layer is now hidden.
 }
-void Globe::filter(int g, int mask) {
-    group = qBound(0, g, int(groups.size() - 1));
+void Globe::filter(int categories, int mask) {
+    categoryMask = categories & sky::allCategories;
     layers = mask;
     rebuildFilter();
     emit filtersChanged();
@@ -576,11 +600,9 @@ QVariantMap Globe::detail() const {
         const double age = start + offset - b.epoch;
         const auto span = std::abs(age) < 3600 ? num(std::floor(std::abs(age) / 60)) + " 分钟"
                                                : num(std::abs(age) / 3600, 1) + " 小时";
-        o.insert("orbit", high < 2000                       ? "近地轨道"
-                          : std::abs(period - 1436.07) < 15 ? "地球同步轨道"
-                          : low > 35786                     ? "高地球轨道"
-                          : high < 35786 && low >= 2000     ? "中地球轨道"
-                                                            : "椭圆轨道");
+        o.insert("orbit", b.orbitName());
+        if (b.category >= UnknownLow && b.category < Starlink)
+            o.insert("group", "用途未明");
         o.insert("designator", b.designator);
         o.insert("speedHour", num(p.speed * 3600) + " km/h");
         o.insert("light", illumination(p, positions[0]));
