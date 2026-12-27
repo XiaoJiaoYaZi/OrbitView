@@ -211,7 +211,21 @@ class WindowTest : public QObject {
             QVERIFY(!sidebar.intersects(dock) && !sidebar.intersects(modes));
             QVERIFY(!rect("openCatalog").intersects(modes) && !rect("showLegend").intersects(modes));
             QVERIFY(!rect("cameraTools").intersects(dock));
-            QVERIFY(win->grabWindow().save(QString("layout-%1.png").arg(size.width())));
+            const auto frame = win->grabWindow();
+            QVERIFY(frame.save(QString("layout-%1.png").arg(size.width())));
+            // After a compact catalog open/close the glass can still be present
+            // even if the foreground texture failed to come back. Check both icons.
+            for (auto name : {"overview", "closeup"}) {
+                const auto button = rect(name);
+                const auto center = QPointF(button.center().x(), button.top() + 14);
+                const auto dpr = win->devicePixelRatio();
+                const auto icon = frame.copy(QRectF((center - QPointF(10, 10)) * dpr, QSizeF(20, 20) * dpr).toRect());
+                int lit = 0;
+                for (int y = 0; y < icon.height(); ++y)
+                    for (int x = 0; x < icon.width(); ++x)
+                        lit += qBlue(icon.pixel(x, y)) > 200;
+                QVERIFY2(lit > icon.width() * icon.height() / 10, name);
+            }
             if (size.width() >= 1080)
                 continue;
             if (size.width() < 660) {
@@ -251,6 +265,133 @@ class WindowTest : public QObject {
         gesture.release(0, {276, 550}, win).release(1, {544, 550}, win).commit();
         QTRY_VERIFY(g->viewZoom() > before * 1.25);
         QVERIFY(g->detail().isEmpty());
+    }
+    void liquidControls() {
+        QQmlApplicationEngine engine;
+        engine.load(QUrl("qrc:/src/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        win->resize(1360, 850);
+        QVERIFY(QTest::qWaitForWindowExposed(win));
+        auto g = win->findChild<Globe *>();
+        auto toggle = find(win->contentItem(), "toggle2");
+        auto line = find(win->contentItem(), "timeline");
+        auto play = find(win->contentItem(), "play");
+        QVERIFY(g && toggle && line && play);
+        g->freeze(1798124400);
+        auto point = [](QQuickItem *item, double fraction) {
+            return item->mapToScene({fraction * item->width(), item->height() / 2}).toPoint();
+        };
+        // A vertical list row also has its own action. A horizontal switch drag
+        // must toggle only the requested layer and never activate its row.
+        const int initial = win->property("mask").toInt();
+        auto knob = find(toggle, "thumbLens");
+        QVERIFY(knob && toggle->property("checked").toBool());
+        QTest::mousePress(win, Qt::LeftButton, {}, point(toggle, .7));
+        QTRY_COMPARE(knob->property("pressure").toReal(), 1.0);
+        for (double f : {.55, .4, .25, .12})
+            QTest::mouseMove(win, point(toggle, f), 10);
+        QVERIFY(toggle->property("position").toReal() < .5);
+        QCOMPARE(win->property("mask").toInt(), initial);
+        QTest::mouseRelease(win, Qt::LeftButton, {}, point(toggle, .12));
+        QTRY_COMPARE(win->property("mask").toInt(), initial ^ 4);
+        QTRY_COMPARE(knob->property("pressure").toReal(), 0.0);
+        QVERIFY(g->detail().isEmpty());
+        click("toggle2");
+        QCOMPARE(win->property("mask").toInt(), initial);
+
+        auto button = play->property("background").value<QQuickItem *>();
+        auto thumb = find(line, "timeThumb");
+        QVERIFY(button && thumb);
+        auto lens = find(thumb, "thumbLens");
+        QVERIFY(lens);
+        QTest::mouseMove(win, point(play, .5));
+        QTRY_COMPARE(button->property("glint").toReal(), 1.0);
+        QTest::mousePress(win, Qt::LeftButton, {}, point(thumb, .5));
+        QTRY_COMPARE(lens->property("pressure").toReal(), 1.0);
+        for (double f : {.25, .75, .5}) {
+            QTest::mouseMove(win, point(line, f), 15);
+            QTRY_VERIFY(qAbs(g->clock()["offset"].toDouble() - f * 3600) < 150);
+            QVERIFY(qAbs(point(thumb, .5).x() - point(line, f).x()) < 3);
+        }
+        QTest::mouseRelease(win, Qt::LeftButton, {}, point(line, .5));
+        QTRY_COMPARE(lens->property("pressure").toReal(), 0.0);
+        QTRY_COMPARE(button->property("glint").toReal(), 0.0);
+        QCOMPARE(g->clock()["rate"].toInt(), 0);
+    }
+    void dragModes() {
+        QQmlApplicationEngine engine;
+        engine.load(QUrl("qrc:/src/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(QTest::qWaitForWindowExposed(win));
+        auto g = win->findChild<Globe *>();
+        auto modes = find(win->contentItem(), "viewModes");
+        QVERIFY(g && modes && modes->isVisible());
+        g->freeze(1798124400);
+        QVERIFY(g->overview());
+        auto from = modes->mapToScene({modes->width() * .25, modes->height() / 2}).toPoint();
+        auto to = modes->mapToScene({modes->width() * .75, modes->height() / 2}).toPoint();
+        // Sample clear glass beside each icon, not its opaque artwork. The light
+        // should follow the pointer across both segments without moving the camera.
+        const auto outside = from + QPoint(0, 80);
+        const auto left = from - QPoint(23, 0);
+        const auto right = to + QPoint(23, 0);
+        auto brightness = [&](QPoint pos) {
+            const auto image = win->grabWindow();
+            const auto center = pos * win->devicePixelRatio();
+            int sum = 0;
+            for (int y = -2; y <= 2; ++y)
+                for (int x = -2; x <= 2; ++x)
+                    sum += qGray(image.pixel(center + QPoint(x, y)));
+            return sum / 25;
+        };
+        QTest::mouseMove(win, outside);
+        QTest::qWait(250);
+        const int idleLeft = brightness(left), idleRight = brightness(right);
+        QTest::mouseMove(win, left);
+        QTRY_VERIFY(brightness(left) > idleLeft + 12);
+        QTest::mouseMove(win, right);
+        QTRY_VERIFY(brightness(right) > idleRight + 12);
+        QTRY_VERIFY(brightness(left) < idleLeft + 6);
+        QTest::mouseMove(win, outside);
+        QTRY_VERIFY(brightness(right) < idleRight + 6);
+        QVERIFY(g->overview() && !g->moving());
+
+        auto overview = find(modes, "overview");
+        auto lens = find(modes, "viewLens");
+        QVERIFY(overview && overview->parentItem() && lens);
+        const auto lag = [&] { return lens->property("lag").toReal(); };
+        const auto slide = [&] { return overview->parentItem()->property("slide").toReal(); };
+        // Scrub both ways in one grab, then stop short of the destination.
+        // Only release commits a view; the lens must settle from either side.
+        for (bool wide : {false, true}) {
+            QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, from);
+            QTRY_COMPARE(lens->property("pressure").toReal(), 1.0);
+            for (int i : {1, 2, 4, 6, 8, 6, 4, 2, 0, 3, 4, 5, 6}) {
+                QTest::mouseMove(win, from + (to - from) * (i / 8.), 10);
+                if (i == 4)
+                    QVERIFY(qAbs(slide() - .5) < .04);
+                if (i == 8 || i == 0) {
+                    // Pause at each end, with the pointer still down. The tail
+                    // must reverse with the gesture and relax without release.
+                    const bool movingRight = (i == 8) != wide;
+                    QVERIFY(movingRight ? lag() > 0 : lag() < 0);
+                    QVERIFY(qAbs(lag()) <= 12.0);
+                    QTRY_COMPARE(lag(), 0.0);
+                }
+                QVERIFY(!g->moving());
+                QCOMPARE(g->overview(), !wide);
+            }
+            QVERIFY(qAbs(slide() - (wide ? .25 : .75)) < .04);
+            QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, from + (to - from) * .75);
+            QTRY_COMPARE(slide(), wide ? 0.0 : 1.0);
+            QTRY_COMPARE(lens->property("pressure").toReal(), 0.0);
+            QCOMPARE(lag(), 0.0);
+            QTRY_COMPARE(g->overview(), wide);
+            QTRY_VERIFY(!g->moving());
+            std::swap(from, to);
+        }
     }
     void interactions() {
         QQmlApplicationEngine engine;

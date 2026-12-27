@@ -6,7 +6,7 @@ Windows x64 原生桌面应用，界面使用 Qt Quick / QML，轨道计算与�
 
 [桌面总览](docs/glass.png) · [竖屏](docs/portrait.png) · [分屏详情](docs/split.png) · [Apple 构建与验证](docs/apple.md)
 
-银河铺满窗口。目录、相机工具和时间轴使用共享场景模糊的 QML 玻璃面板。iPadOS 26 和 macOS 26 的顶部视角切换提供原生 Liquid Glass 桥接代码。当前仅验证 Windows。Apple 构建需要对应平台的 MapNativeQuick SDK 和 Xcode。
+银河铺满窗口。视角切换、相机工具、时间轴、目录和详情面板共享清晰与模糊两层场景纹理。工具按钮支持悬停追光，图层开关和时间轴可横向拖动，按下时滑块会折射下方的轨道和刻度。iPadOS 26 和 macOS 26 的顶部视角切换提供原生 Liquid Glass 桥接代码。当前仅验证 Windows。Apple 构建需要对应平台的 MapNativeQuick SDK 和 Xcode。
 
 ## 打开与操作
 
@@ -41,7 +41,7 @@ Windows x64 原生桌面应用，界面使用 Qt Quick / QML，轨道计算与�
 
 ## Windows 构建和回归
 
-需要 CMake 3.24+、Ninja、Qt 6.11.1 MinGW x64 和 GCC 13.1.0，与随仓库提供的 SDK 保持一致。Qt 模块包括 Quick、Quick Controls、Quick Effects、OpenGL、Network、Concurrent、SVG 和 Test。`windows.cmd` 默认使用 D 盘 Qt，可覆盖 `QTDIR` 和 `QTTOOLS`。直接运行脚本会构建、测试并启动。`windows.cmd test` 仅构建与测试，`windows.cmd package` 部署到 `dist`。可用 `-DBUILD_TESTING=OFF` 单独构建。默认采用 MapNative OpenGL 与 Qt Quick OpenGL 共用帧缓冲。`QSG_RHI_BACKEND=vulkan` 使用 Vulkan 地图和 Vulkan 合成，`QSG_RHI_BACKEND=d3d11` 使用 Vulkan 地图和 D3D11 合成。Vulkan 在进程内编译共享 GLSL，无外置 SPIR-V 文件。
+需要 CMake 3.24+、Ninja、Qt 6.11.1 MinGW x64 和 GCC 13.1.0，与随仓库提供的 SDK 保持一致。Qt 模块包括 Quick、Quick Controls、Quick Effects、Shader Tools (qsb)、OpenGL、Network、Concurrent、SVG 和 Test。`windows.cmd` 默认使用 D 盘 Qt，可覆盖 `QTDIR` 和 `QTTOOLS`。直接运行脚本会构建、测试并启动。`windows.cmd test` 仅构建与测试，`windows.cmd package` 部署到 `dist`。可用 `-DBUILD_TESTING=OFF` 单独构建。默认采用 MapNative OpenGL 与 Qt Quick OpenGL 共用帧缓冲。`QSG_RHI_BACKEND=vulkan` 使用 Vulkan 地图和 Vulkan 合成，`QSG_RHI_BACKEND=d3d11` 使用 Vulkan 地图和 D3D11 合成。Vulkan 在进程内编译共享 GLSL，无外置 SPIR-V 文件。
 
 更新 SDK 时从 MapNative 源码根目录执行以下命令，按需调整构建和安装路径。正常构建无需此步骤。
 

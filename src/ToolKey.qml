@@ -14,28 +14,22 @@ AbstractButton {
     implicitHeight: 44
     hoverEnabled: true
     Accessible.name: text || hint
-    ToolTip.visible: hovered && hint !== '' && !down
-    ToolTip.text: hint
-    ToolTip.delay: 600
-    scale: down ? .92 : hovered && !flatStyle ? 1.025 : 1
-    Behavior on scale {
-        NumberAnimation {
-            duration: 135
-            easing.type: Easing.OutCubic
-        }
-    }
-    background: Rectangle {
-        radius: height / 2
-        color: button.accent ? (button.hovered ? '#abfff0' : '#75f1d5') : button.down ? '#47ffffff' : button.segment && button.active ? '#33ffffff' : button.active ? '#2857eccf' : button.hovered ? '#21ffffff' : button.flatStyle ? 'transparent' : '#16ffffff'
-        border.width: button.visualFocus || button.active || !button.flatStyle ? 1 : 0
-        border.color: button.visualFocus ? '#8eeedf' : button.accent ? '#c6fff4' : '#26e7f8ff'
-        Behavior on color {
-            ColorAnimation {
-                duration: 125
-            }
-        }
+    background: LiquidSurface {
+        hot: button.hovered
+        pressed: button.down
+        focused: button.visualFocus
+        opacity: !button.flatStyle || button.active || focused ? 1 : glint
+        visible: opacity > 0
+        frost: button.segment ? .68 : .28
+        tint: button.accent ? '#d575f1d5' : button.active ? (button.segment ? '#38c6eaff' : '#3557eccf') : '#14ffffff'
+        Behavior on tint { ColorAnimation { duration: 150 } }
+        scale: 1 + glint * .025 + pressure * .07
     }
     contentItem: Row {
+        scale: button.down ? .93 : 1
+        Behavior on scale {
+            NumberAnimation { duration: 165; easing.type: Easing.OutCubic }
+        }
         spacing: 7
         leftPadding: Math.max(0, (width - (button.glyph ? 20 : 0) - label.implicitWidth - (button.glyph && button.text ? spacing : 0)) / 2)
         Glyph {

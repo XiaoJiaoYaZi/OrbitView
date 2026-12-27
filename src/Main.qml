@@ -174,44 +174,70 @@ ApplicationWindow {
         elide: Text.ElideRight
         textFormat: Text.PlainText
     }
-    component Panel: Glass {
-        backdrop: blur
-    }
+    readonly property Item glassScene: scene
+    readonly property Item glassBlur: blur
     component Separator: Rectangle {
         height: 1
         color: "#21e4efff"
         width: parent.width
     }
-    component LayerSwitch: AbstractButton {
+    component LayerSwitch: Switch {
         id: control
         required property bool active
+        checked: active
         implicitWidth: 46
         implicitHeight: 44
+        padding: 0
+        hoverEnabled: true
         Accessible.role: Accessible.CheckBox
-        Accessible.checked: active
-        contentItem: Item {
-            Rectangle {
-                anchors.centerIn: parent
-                width: 38
-                height: 23
-                radius: 12
-                color: control.active ? "#44d6b1" : "#42a2b2c9"
-                border.color: control.visualFocus ? win.cyan : "transparent"
-                Rectangle {
-                    x: control.active ? 17 : 2
-                    y: 2
-                    width: 19
-                    height: 19
-                    radius: 10
-                    color: "white"
-                    Behavior on x {
-                        NumberAnimation {
-                            duration: 120
-                        }
-                    }
+        Accessible.checked: checked
+        contentItem: null
+        background: null
+        indicator: Item {
+            id: track
+            anchors.centerIn: parent
+            width: 40
+            height: 23
+            LiquidSurface {
+                id: switchRail
+                anchors.fill: parent
+                focused: control.visualFocus
+                hot: control.hovered
+                tint: control.checked ? '#bb2bcaa6' : '#568293ad'
+                Behavior on tint { ColorAnimation { duration: 160 } }
+                // Only the raised thumb needs a separate image of the rail.
+                layer.enabled: knob.lift > 0 && visible && GraphicsInfo.api !== GraphicsInfo.Software
+                layer.smooth: true
+            }
+            LiquidThumb {
+                id: knob
+                rail: switchRail.layer.enabled ? switchRail : null
+                railOpacity: lift
+                x: 2 + control.visualPosition * (track.width - width - 4)
+                y: 2
+                width: 19
+                height: 19
+                hot: control.hovered
+                pressed: control.down
+                tint: '#c8eaffff'
+                Behavior on x {
+                    enabled: !control.down
+                    NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: .85 }
                 }
             }
         }
+    }
+    component RowGlass: LiquidSurface {
+        required property AbstractButton control
+        property bool selected: false
+        radius: 14
+        hot: control.hovered
+        pressed: control.down
+        focused: control.visualFocus
+        frost: .86
+        tint: selected ? '#3557eccf' : '#13ffffff'
+        opacity: selected || focused ? 1 : glint
+        visible: opacity > 0
     }
     component CatalogRow: AbstractButton {
         id: entry
@@ -220,9 +246,9 @@ ApplicationWindow {
         hoverEnabled: true
         width: parent.width
         onClicked: choose(itemData)
-        background: Rectangle {
-            radius: 14
-            color: info.idx === entry.itemData.idx ? "#2665efdb" : entry.hovered ? "#1affffff" : "transparent"
+        background: RowGlass {
+            control: entry
+            selected: info.idx === entry.itemData.idx
         }
         contentItem: RowLayout {
             spacing: 10
@@ -256,6 +282,9 @@ ApplicationWindow {
     }
     Item {
         id: scene
+        // Share the sharp scene across all lenses, including controls in scroll views.
+        layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+        layer.smooth: true
         anchors.fill: parent
         clip: true
         MapItem {
@@ -381,7 +410,7 @@ ApplicationWindow {
         autoPaddingEnabled: false
         layer.enabled: true
     }
-    Panel {
+    Glass {
         id: side
         objectName: "catalogPanel"
         x: win.edge
@@ -425,13 +454,13 @@ ApplicationWindow {
                     }
                 }
             }
-            Rectangle {
+            LiquidSurface {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 44
                 Layout.topMargin: win.shortLayout ? 5 : 12
-                radius: 21
-                color: "#54071222"
-                border.color: query.activeFocus ? cyan : "#25dbeaff"
+                frost: .85
+                tint: '#46071222'
+                focused: query.activeFocus
                 Glyph {
                     anchors.left: parent.left
                     anchors.leftMargin: 13
@@ -525,13 +554,7 @@ ApplicationWindow {
                         readonly property bool on: !!(mask & (1 << index))
                         Accessible.name: names[index]
                         onClicked: jump(index)
-                        ToolTip.visible: hovered && !toggle.hovered
-                        ToolTip.delay: 500
-                        ToolTip.text: index === 0 ? "查看卫星分类" : "定位" + names[index] + "并查看列表"
-                        background: Rectangle {
-                            radius: 14
-                            color: layer.hovered ? "#17ffffff" : "transparent"
-                        }
+                        background: RowGlass { control: layer }
                         contentItem: RowLayout {
                             spacing: 8
                             opacity: layer.on ? 1 : .55
@@ -559,11 +582,10 @@ ApplicationWindow {
                                 extent: 13
                             }
                             LayerSwitch {
-                                id: toggle
                                 objectName: "toggle" + layer.index
                                 active: layer.on
                                 Accessible.name: "显示" + names[layer.index]
-                                onClicked: {
+                                onToggled: {
                                     mask ^= 1 << layer.index;
                                     filter();
                                 }
@@ -790,10 +812,8 @@ ApplicationWindow {
                                             win.categoryIndex = groupRow.index;
                                             members.positionViewAtBeginning();
                                         }
-                                        background: Rectangle {
-                                            radius: 14
-                                            color: browseGroup.down || browseGroup.visualFocus ? "#3457eccf" : browseGroup.hovered ? "#16ffffff" : "transparent"
-                                        }
+                                        hoverEnabled: true
+                                        background: RowGlass { control: browseGroup }
                                         contentItem: RowLayout {
                                             spacing: 8
                                             Glyph {
@@ -821,7 +841,7 @@ ApplicationWindow {
                                         Accessible.name: "显示" + groupRow.modelData.name
                                         active: !!(win.activeBits & groupRow.modelData.bit)
                                         enabled: groupRow.modelData.count > 0
-                                        onClicked: win.setCategories(win.activeBits ^ groupRow.modelData.bit)
+                                        onToggled: win.setCategories(win.activeBits ^ groupRow.modelData.bit)
                                     }
                                 }
                             }
@@ -853,7 +873,7 @@ ApplicationWindow {
                         objectName: "currentSwitch"
                         Accessible.name: "显示当前分类"
                         active: !!(win.activeBits & win.currentCategory.bit)
-                        onClicked: win.setCategories(win.activeBits ^ win.currentCategory.bit)
+                        onToggled: win.setCategories(win.activeBits ^ win.currentCategory.bit)
                     }
                 }
                 ListView {
@@ -942,7 +962,7 @@ ApplicationWindow {
             }
         }
     }
-    Panel {
+    Glass {
         objectName: "openCatalog"
         visible: !win.catalogShown
         x: win.edge
@@ -961,7 +981,6 @@ ApplicationWindow {
     }
     SatelliteCard {
         id: satCard
-        backdrop: blur
         x: win.edge
         y: win.compact ? dock.y - height - 12 : win.edge + 66
         width: Math.min(parent.width - 2 * win.edge, win.compact ? 338 : win.width < 1200 ? 286 : 312)
@@ -982,7 +1001,7 @@ ApplicationWindow {
             }
         }
     }
-    Panel {
+    Glass {
         id: card
         objectName: "card"
         x: win.edge
@@ -1073,52 +1092,21 @@ ApplicationWindow {
         objectName: "viewModes"
         // The Apple bridge installs a platform view here when available.
         property bool nativeGlass: false
-        width: win.narrow ? 166 : 210
+        width: win.narrow ? 166 : nativeGlass ? 210 : 172
         height: 52
         x: Math.round(win.narrow ? (parent.width - width) / 2 : Math.max(win.catalogShown && !win.compact ? side.x + side.width + 12 : 198, Math.min(win.viewCenter - width / 2, parent.width - width - 256)))
         y: win.edge
         visible: !(win.compact && win.catalogShown)
-        Panel {
-            visible: !modes.nativeGlass
+        LiquidModes {
             anchors.fill: parent
-            Rectangle {
-                x: globe.overview ? 4 : parent.width / 2
-                y: 4
-                height: 44
-                width: parent.width / 2 - 4
-                radius: 22
-                color: '#42e0f1ff'
-                border.color: '#42ffffff'
-                Behavior on x {
-                    NumberAnimation {
-                        duration: 220
-                        easing.type: Easing.OutCubic
-                    }
-                }
-            }
-            Row {
-                x: 4
-                y: 4
-                ToolKey {
-                    objectName: 'overview'
-                    text: '天体总览'
-                    width: modes.width / 2 - 4
-                    flatStyle: true
-                    textTint: globe.overview ? 'white' : win.muted
-                    onClicked: globe.flyView(true)
-                }
-                ToolKey {
-                    objectName: 'closeup'
-                    text: '卫星近景'
-                    width: modes.width / 2 - 4
-                    flatStyle: true
-                    textTint: !globe.overview ? 'white' : win.muted
-                    onClicked: globe.flyView(false)
-                }
-            }
+            visible: !modes.nativeGlass
+            controller: globe
+            backdrop: scene
+            frosted: blur
+            sceneOrigin: Qt.point(modes.x - scene.x, modes.y - scene.y)
         }
     }
-    Panel {
+    Glass {
         id: displayTools
         height: 52
         width: options.width + 8
@@ -1159,7 +1147,7 @@ ApplicationWindow {
     function nextSpan() {
         globe.trailDays = globe.trailDays === 180 ? 365 : globe.trailDays === 365 ? 60 : 180;
     }
-    Panel {
+    Glass {
         id: keyPanel
         objectName: "legendPanel"
         z: 3
@@ -1224,7 +1212,7 @@ ApplicationWindow {
             }
         }
     }
-    Panel {
+    Glass {
         id: tools
         objectName: 'cameraTools'
         width: 52
@@ -1286,9 +1274,10 @@ ApplicationWindow {
             }
         }
     }
-    Panel {
+    Glass {
         id: dock
         objectName: 'timeDock'
+        frost: .42
         width: Math.min(880, parent.width - win.railWidth - 2 * win.edge - (win.railWidth ? 14 : 0))
         height: win.narrow ? 100 : 78
         x: Math.round(win.viewCenter - width / 2 + (win.railWidth && width < 880 ? 7 : 0))
@@ -1371,7 +1360,11 @@ ApplicationWindow {
                 width: parent.width
                 height: 44
                 onMoved: globe.seek(value)
+                hoverEnabled: true
                 background: Rectangle {
+                    id: railArt
+                    layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+                    layer.smooth: true
                     x: line.leftPadding
                     y: line.height / 2 - 2
                     width: line.availableWidth
@@ -1396,14 +1389,17 @@ ApplicationWindow {
                         }
                     }
                 }
-                handle: Rectangle {
+                handle: LiquidThumb {
+                    objectName: 'timeThumb'
                     x: line.leftPadding + (line.availableWidth - width) * line.visualPosition
                     y: (line.height - height) / 2
-                    width: 16
-                    height: 16
-                    radius: 8
-                    color: 'white'
-                    scale: line.pressed ? 1.23 : 1
+                    width: 28
+                    height: 18
+                    hot: line.hovered
+                    pressed: line.pressed
+                    focused: line.visualFocus
+                    rail: railArt
+                    tint: '#96b2fff2'
                 }
             }
             Repeater {
