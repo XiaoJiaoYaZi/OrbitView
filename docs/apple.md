@@ -1,32 +1,38 @@
-# OrbitView 在 iPad 和 Mac 上的界面
+# OrbitView 在 Apple 平台上的构建与验证
 
-## 当前验证范围
+Apple 端链接 `thirdparty/mapnative/{macos,iphoneos,iphonesimulator}/lib/libmapnative-orbit.a`。这是 MapNative 的离线轨道子集，包含 `dynamic_marker.cpp`、`QMapNativeOrbitalCamera`、地球图集和从 `cloud_shaders.hpp` 生成的 Qt Quick Metal 着色器。与 Windows 共用投影、遮挡、图集和帧头。Apple 通过专用 QSG 节点合成地球，星空与标记由 OrbitView 绘制。此库不提供 HistoryView 的完整地图、道路或瓦片接口。轨道推演继续使用 SGP4。
 
-Windows 版已经用 Qt Quick 实窗验证横屏、竖屏、窄窗口和合成双指输入。`src/Glass.qml` 从同一份降采样场景生成模糊背景，用圆角遮罩和渐变控制对比度。主场景、随动标签和文字保持原始分辨率。可参考[桌面](glass.png)、[竖屏](portrait.png)和[窄窗口](split.png)的 Windows 截图。
+## 工具与命令
 
-Apple 端尚未编译或运行。当前仓库内的 `thirdparty/mapnative` 只含 Windows x64、Qt 6.11.1、MinGW 13.1 的 MapNativeQuick 二进制包。Apple 平台需要相应架构、Qt 版本与目标 SDK 匹配的 `MapNative::mapnative-quick`，包括 `MapItem`、`QMapNativeOrbitalCamera` 以及支持离屏 Vulkan 渲染的引擎。MapNative 的 iOS NativeMap 库本身不提供这个 Qt Quick 接口。Apple 入口请求 MapNative 离屏渲染，由 Qt Quick 通过 Metal 合成。需在设备上验证 MoltenVK、纹理传递开销和帧率。
+本地使用 Xcode 27.3、CMake 3.31、Ninja、Qt 6.8.3。Qt 主机套件需要 Shader Tools 中的 `qsb`，目标套件需要 Qt Quick、Effects、Controls、Layouts、Concurrent、SVG 和 JPEG。`QT_MAC` 指向 macOS 主机套件，`QT_IOS` 指向目标 SDK 对应的 Qt 套件。模拟器和真机请分别使用匹配的 arm64 库和插件。
 
-## Liquid Glass 范围
+```bash
+export PATH="$QT_MAC/bin:$PATH"
+cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$QT_MAC" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+cmake --build build-mac --parallel 6
+ctest --test-dir build-mac --output-on-failure
 
-- 顶部视角切换由 `Main.qml` 的 `viewModes` 定位。`src/appleglass.mm` 在 iPadOS 26 及以上通过 [UIGlassEffect](https://developer.apple.com/documentation/uikit/uiglasseffect) 和 UISegmentedControl 显示，在 macOS 26 及以上通过 [NSGlassEffectView](https://developer.apple.com/documentation/appkit/nsglasseffectview) 和 NSSegmentedControl 显示。原生按钮调用同一个 `Globe::flyView`，缩放状态同步回选中段。
-- 工具链或操作系统版本较早时保留 QML 视角控件。目录、详情、工具栏和时间轴都用 QML 实现。系统玻璃效果只用于原生视角控件，见 [Apple 设计说明](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)。
-- 视角控件的原生视图在 Qt Quick 场景上方。`--test` 关闭原生桥接，便于比较 QML 帧。检查原生材质需要正常启动应用并通过系统截屏。
-
-## 构建入口
-
-准备 Xcode 26 或更高版本、Qt 6.10 或更高版本的目标平台套件，以及上述 Apple MapNativeQuick 包。将 `QT_MAC`、`QT_IOS` 设为对应的 Qt 套件根目录，`MAPNATIVE_MAC` 和 `MAPNATIVE_IOS` 指向各自 `MapNativeQuickConfig.cmake` 所在的目录。以下命令留给 Apple 构建环境验证。
-
-```sh
-"$QT_MAC/bin/qt-cmake" -S . -B build-mac -DBUILD_TESTING=OFF -DMapNativeQuick_DIR="$MAPNATIVE_MAC"
-cmake --build build-mac --config Release
-"$QT_IOS/bin/qt-cmake" -S . -B build-ipad -G Xcode -DBUILD_TESTING=OFF -DMapNativeQuick_DIR="$MAPNATIVE_IOS"
+sdk=iphoneos  # 模拟器改用 iphonesimulator，并切换 QT_IOS
+"$QT_IOS/bin/qt-cmake" -S . -B "build-$sdk" -G Xcode \
+  -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DQT_HOST_PATH="$QT_MAC" -DBUILD_TESTING=OFF
+cmake --build "build-$sdk" --config Release --target OrbitView -- \
+  -sdk "$sdk" CODE_SIGNING_ALLOWED=NO
 ```
 
-在 Xcode 中配置签名和应用标识。确认 Qt Quick Controls、Effects、SVG 与 MapNative 所需依赖都已进入应用包。相关工具链说明见 [Qt for iOS](https://doc.qt.io/qt-6/ios-platform-notes.html)。
+`ORBIT_ID` 和 `ORBIT_BUILD` 是 CMake 缓存参数。正式归档时使用自己的团队签名。Mac 分发时需部署 Qt、Basic 样式、QML、图片插件，签名使用 `apple/OrbitView.entitlements`，仅启用 App Sandbox，不授予网络客户端或服务器权限。不需要部署 TLS 插件。Qt Quick 仍可能间接依赖 QtNetwork。测试固定时刻可使用 `ORBITVIEW_FIXTURES=1`。
 
-## 实机验收
+## 验收
 
-1. 正常启动后确认视角切换只有一套控件，点按时有系统玻璃效果。切换近景、返回总览和手势缩放后，分段高亮与相机状态一致。
-2. iPad 横竖屏旋转、分屏和打开键盘后，检查安全区、返回目录、搜索焦点、卡片滚动及时间轴。双指松开后不应误选卫星。
-3. Mac 检查窗口缩放、触控板、鼠标滚轮、⌘F、空格和 Esc。检查系统浅色和深色外观、降低透明度、增大对比度及 VoiceOver。
-4. 对比无目标、全部卫星和仅星链的帧间隔、耗电和内存。检查昼夜分界、标签和背面遮挡随地球同步变化。
+在 Apple Silicon Mac 和 iPhone、iPad 模拟器验证启动及显示。Mac 自适应测试的最高窗口尺寸受当前显示器可用区域限制。正常启动和 `--test` 都使用 LiquidModes 进行视角切换。
+
+发布前在真机确认竖屏、横屏、分屏、键盘搜索、双指缩放、视角切换与离线回放。使用 25544 检查空间站详情和跟随，使用卫星分类检查导航卫星和星链筛选。验证断网启动和升级后不使用旧缓存。模拟器无法替代真机性能、温升和能耗测试。
+
+## 商店资料
+
+目录顶部的「隐私」按钮在本机展示政策，无需浏览器。1.1 起移除目录更新、联网缓存与外部跳转。旧版本的隐私说明仍需保留。
+
+## 重新生成 Apple 轨道 SDK
+
+默认直接链接随项目提供的 arm64 静态库。更新时在 OrbitView 根目录设置 `QT_MAC`、`QT_IOS`（真机套件）和 `QT_SIM`（模拟器套件）后，对每个目标执行 `bash apple/build-orbit-sdk.sh macos`、`bash apple/build-orbit-sdk.sh iphoneos`、`bash apple/build-orbit-sdk.sh iphonesimulator`。源码默认取同级 MapNative 的 `platform/qt/apple-orbit`，可用 `MAPNATIVE_SOURCE_DIR` 覆盖。依赖 Python 3、Ninja 和 Qt 6.8.3。SDK 必须与应用的 Qt 套件和目标平台一致。

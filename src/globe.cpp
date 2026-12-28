@@ -1,17 +1,13 @@
 #include "globe.h"
-#include <QCryptographicHash>
-#include <QDir>
+#include <QDateTime>
+#include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QNetworkReply>
 #include <QQmlEngine>
 #include <QQuickWindow>
-#include <QSaveFile>
-#include <QStandardPaths>
 #include <QtConcurrentMap>
 using namespace sky;
 namespace {
-const QByteArray url = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv";
 QString date(double t, QString format = "yyyy-MM-dd  HH:mm:ss") {
     return QDateTime::fromSecsSinceEpoch(qint64(t), QTimeZone::UTC).toString(format);
 }
@@ -34,20 +30,9 @@ const QHash<int, Launch> &launches() {
 QString num(double x, int digits = 0) {
     return QLocale(QLocale::English).toString(x, 'f', digits);
 }
-bool recent(QString path, int seconds) {
-    QFileInfo f(path);
-    return f.isFile() && f.lastModified().secsTo(QDateTime::currentDateTimeUtc()) < seconds;
-}
-bool save(QString file, QByteArray bytes) {
-    QSaveFile f(file);
-    return f.open(QFile::WriteOnly) && f.write(bytes) == bytes.size() && f.commit();
-}
 } // namespace
 bool configureMapNative() {
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS)
-    // Quick composites the SDK's offscreen MapItem texture using Metal.
-    if (!QMapNative::enableVulkanRendering())
-        return false;
     auto api = QSGRendererInterface::Metal;
 #else
     const auto backend = qgetenv("QSG_RHI_BACKEND").toLower();
@@ -60,9 +45,11 @@ bool configureMapNative() {
                                      : QSGRendererInterface::Direct3D11;
 #endif
     QQuickWindow::setGraphicsApi(api);
+#ifndef Q_OS_DARWIN
     QMapNativeSettings settings;
     settings.setCacheDatabasePath(":memory:");
     MapItem::setDefaultSettings(settings);
+#endif
     return true;
 }
 void registerOrbitTypes() {
@@ -110,27 +97,9 @@ Globe::Globe() : moon(":/assets/moon.jpg") {
     setFlag(ItemHasContents);
     connect(this, &Globe::framingChanged, this, &Globe::updateCamera);
     connect(this, &Globe::cardBoundsChanged, this, &Globe::update);
-    offline = qgetenv("MAPNATIVE_OFFLINE") == "1" || QCoreApplication::arguments().contains("--offline");
-    auto db = qEnvironmentVariable("MAPNATIVE_CACHE_DB", qEnvironmentVariable("MAPBOX_CACHE_DB"));
-#ifdef Q_OS_WIN
-    if (db.isEmpty())
-        db = QDir::homePath() + "/AppData/LocalLow/MapboxGLNative/cache/maps.db";
-#endif
-    root = db.isEmpty() || db == ":memory:" ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
-                                            : QFileInfo(db).absolutePath() + "/gfs-025";
-    cache = root + "/records/" + QCryptographicHash::hash(url + "|None|", QCryptographicHash::Sha256).toHex();
-    auto fleet = parse(read(":/assets/active.csv"));
-    const bool fixtures = qEnvironmentVariableIsSet("ORBITVIEW_FIXTURES");
-    auto saved = fixtures ? Fleet{} : parse(read(cache + ".record"));
-    if (saved.rows.size() > 1000 && saved.median >= fleet.median)
-        fleet = std::move(saved);
-    load(std::move(fleet));
+    load(parse(read(":/assets/active.csv")));
     reset();
-    loadPasses(read(":/assets/approaches.json"), "内置快照");
-    if (!fixtures)
-        loadPasses(read(root + "/orbit-approaches.json"),
-                   recent(root + "/orbit-approaches.json", 86400) ? "缓存" : "旧缓存");
-    setMessage(offline ? "离线目录" : "本地目录");
+    loadPasses(read(":/assets/approaches.json"));
     elapsed.start();
     connect(&timer, &QTimer::timeout, this, [this] {
         double dt = elapsed.restart() / 1000.;
@@ -150,21 +119,9 @@ Globe::Globe() : moon(":/assets/moon.jpg") {
     });
     timer.setTimerType(Qt::PreciseTimer);
     timer.start(125);
-    if (!offline) {
-        QTimer::singleShot(600, this, &Globe::refresh);
-        QTimer::singleShot(1300, this, &Globe::fetchPasses);
-        auto refreshTimer = new QTimer(this);
-        connect(refreshTimer, &QTimer::timeout, this, [this] {
-            refresh();
-            fetchPasses();
-        });
-        refreshTimer->start(7200000);
-    }
+
 }
 void Globe::load(Fleet fleet) {
-    bool initial = objects.empty();
-    auto previous = selected < 0 ? QString() : objects[selected].id;
-    double oldTime = start + offset;
     objects = bodies();
     naturalCount = int(objects.size());
     median = fleet.median;
@@ -173,8 +130,6 @@ void Globe::load(Fleet fleet) {
     replay = std::abs(current - median) > 3 * 86400;
     start = replay ? median : current;
     offset = 0;
-    if (!initial && !live && std::abs(oldTime - median) < 3 * 86400)
-        start = oldTime;
     for (auto &b : fleet.rows)
         if (std::abs(b.epoch - start) <= 3 * 86400 && b.at(start).km > 0)
             objects.push_back(std::move(b));
@@ -190,14 +145,6 @@ void Globe::load(Fleet fleet) {
     list.clear();
     for (int j = 0; j < naturalCount; ++j)
         list << row(j);
-    selected = -1;
-    for (int j = 0; j < int(objects.size()); ++j)
-        if (objects[j].id == previous)
-            selected = j;
-    if (selected >= 0 && !enabled(selected))
-        selected = -1;
-    if (selected < 0)
-        tracking = false;
     rebuildFilter();
     hits.clear();
     labelBox = {};
@@ -206,55 +153,12 @@ void Globe::load(Fleet fleet) {
     emit filtersChanged();
     emit catalogChanged();
 }
-void Globe::refresh() {
-    if (offline || lock)
-        return;
-    // The bundled GP snapshot was retrieved 2026-12-24 15:03 UTC. Respect its 2 h window.
-    if (QDateTime::currentSecsSinceEpoch() < 1798131780 || recent(cache + ".record", 7200)) {
-        setMessage("目录已缓存");
-        return;
-    }
-    if (recent(cache + ".attempt", 7200) || recent(root + "/celestrak-http-error.txt", 900)) {
-        setMessage("稍后再试 · 使用本地目录");
-        return;
-    }
-    QDir().mkpath(root + "/records");
-    lock = std::make_unique<QLockFile>(root + "/spacecraft.lock");
-    if (!lock->tryLock() || !save(cache + ".attempt", {})) {
-        lock.reset();
-        setMessage("缓存忙 · 使用本地目录");
-        return;
-    }
-    setMessage("正在更新目录…");
-    QNetworkRequest request{QUrl(QString::fromLatin1(url))};
-    request.setTransferTimeout(30000);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    auto reply = network.get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
-        reply->deleteLater();
-        auto data = reply->readAll();
-        auto f = parse(data);
-        if (reply->error() != QNetworkReply::NoError ||
-            reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200 || f.rows.size() < 1000 ||
-            f.median < median || f.median > QDateTime::currentSecsSinceEpoch() + 86400) {
-            setMessage("更新失败 · 保留本地目录");
-            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() >= 400)
-                save(root + "/celestrak-http-error.txt", "GP HTTP error");
-        } else {
-            bool ok = save(cache + ".record", data);
-            if (f.median > median)
-                load(std::move(f));
-            setMessage(ok ? "目录已更新" : "已更新 · 未写入缓存");
-        }
-        lock.reset();
-    });
-}
-bool Globe::loadPasses(QByteArray data, QString origin) {
+void Globe::loadPasses(const QByteArray &data) {
     auto doc = QJsonDocument::fromJson(data).object();
     auto fields = doc["fields"].toArray();
     if (doc["signature"].toObject()["version"] != "1.5" || fields.size() < 8 || fields[0] != "des" ||
         fields[2] != "jd" || fields[4] != "dist" || fields[7] != "v_rel")
-        return false;
+        return;
     QVariantList next;
     for (auto r : doc["data"].toArray()) {
         auto a = r.toArray();
@@ -271,31 +175,8 @@ bool Globe::loadPasses(QByteArray data, QString origin) {
                             {"speed", num(a[7].toString().toDouble(), 1) + " km/s"}};
     }
     if (next.empty() || next.size() != doc["data"].toArray().size())
-        return false;
-    passes = std::move(next);
-    source = origin;
-    emit approachesChanged();
-    return true;
-}
-void Globe::fetchPasses() {
-    QString path = root + "/orbit-approaches.json";
-    if (source != "内置快照" && recent(path, 86400))
         return;
-    QDir().mkpath(root);
-    QNetworkRequest req(
-        QUrl("https://ssd-api.jpl.nasa.gov/cad.api?date-min=now&date-max=%2B30&dist-max=0.05&sort=date"));
-    req.setTransferTimeout(15000);
-    auto r = network.get(req);
-    connect(r, &QNetworkReply::finished, this, [this, r, path] {
-        r->deleteLater();
-        if (r->error() != QNetworkReply::NoError) {
-            qWarning() << "JPL CAD" << r->errorString();
-            return;
-        }
-        auto bytes = r->readAll();
-        if (loadPasses(bytes, "已更新"))
-            save(path, bytes);
-    });
+    passes = std::move(next);
 }
 QVariantList Globe::categories() const {
     QVariantList result;

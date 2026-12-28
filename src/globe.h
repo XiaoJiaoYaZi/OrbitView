@@ -3,8 +3,6 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QImage>
-#include <QLockFile>
-#include <QNetworkAccessManager>
 #include <QPointer>
 #include <QQuickItem>
 #include <QTimeZone>
@@ -35,9 +33,8 @@ class Globe : public QQuickItem {
     Q_PROPERTY(QVariantMap detail READ detail NOTIFY changed)
     Q_PROPERTY(QVariantMap clock READ clock NOTIFY changed)
     Q_PROPERTY(QVariantList catalog READ catalog NOTIFY catalogChanged)
-    Q_PROPERTY(QString passSource READ passSource NOTIFY approachesChanged)
-    Q_PROPERTY(QVariantList approaches READ approaches NOTIFY approachesChanged)
-    Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(QString passSource READ passSource CONSTANT)
+    Q_PROPERTY(QVariantList approaches READ approaches CONSTANT)
     Q_PROPERTY(int filteredCount READ filteredCount NOTIFY filtersChanged)
     Q_PROPERTY(int count READ count NOTIFY catalogChanged)
   public:
@@ -87,8 +84,7 @@ class Globe : public QQuickItem {
     QVariantMap clock() const;
     QVariantList catalog() const { return list; }
     QVariantList approaches() const { return passes; }
-    QString passSource() const { return source; }
-    QString status() const { return message; }
+    QString passSource() const { return passes.isEmpty() ? QStringLiteral("快照不可用") : QStringLiteral("内置快照"); }
     int filteredCount() const;
     int count() const { return int(objects.size()) - naturalCount; }
     Q_INVOKABLE void select(int index, bool center = true);
@@ -111,7 +107,6 @@ class Globe : public QQuickItem {
     Q_INVOKABLE void play(int rate);
     Q_INVOKABLE void seek(double time);
     Q_INVOKABLE void now();
-    Q_INVOKABLE void refresh();
     Q_INVOKABLE void trueScale(bool value) {
         actual = value;
         updateCamera();
@@ -134,18 +129,11 @@ class Globe : public QQuickItem {
     void filtersChanged();
     void changed();
     void catalogChanged();
-    void approachesChanged();
-    void statusChanged();
 
   private:
     void load(sky::Fleet fleet);
     void updateFrame();
-    void setMessage(QString s) {
-        message = s;
-        emit statusChanged();
-    }
-    bool loadPasses(QByteArray data, QString origin);
-    void fetchPasses();
+    void loadPasses(const QByteArray &data);
     static constexpr double closeZoom = 6.5;
     enum Motion { Idle, Glide, Zoom, Flight } motion = Idle;
     struct FlightState {
@@ -178,7 +166,6 @@ class Globe : public QQuickItem {
     QRectF labelBox, cardBounds, catalogBounds, viewRect;
     double extent = 0;
     std::vector<std::pair<QRectF, int>> captions;
-    QString message, root, cache, source;
     std::array<std::vector<int>, sky::Starlink> categoryRows;
     QVariantList list, passes;
     QImage moon;
@@ -194,9 +181,7 @@ class Globe : public QQuickItem {
     double start = 0, offset = 0, median = 0, lon = 0, lat = 0, zoom = 1;
     int naturalCount = 0;
     int rate = 1, selected = -1, layers = 31, categoryMask = sky::featured;
-    bool tracking = false, actual = false, replay = false, offline = false, live = true;
+    bool tracking = false, actual = false, replay = false, live = true;
     QElapsedTimer elapsed;
     QTimer timer;
-    QNetworkAccessManager network;
-    std::unique_ptr<QLockFile> lock;
 };

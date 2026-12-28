@@ -1,0 +1,8 @@
+OrbitView • 卫星与天体追踪
+轨道数据及发射记录来自 CelesTrak GP / SATCAT (https://celestrak.org/)。
+近地掠过与小天体轨道来自 NASA/JPL CAD、SBDB 和 Minor Planet Center。
+银河来自 NASA Scientific Visualization Studio, Ernie Wright, Deep Star Maps 2020 (Hipparcos-2, Tycho-2, Gaia DR2)。
+地球纹理使用 NASA Earth Observatory Blue Marble / Black Marble 和 Natural Earth。
+月球纹理来自 NASA/GSFC/Arizona State University, LROC。空间站照片来自 NASA ISS066-E-081311。
+SGP4 使用 Vallado 实现，见 LICENSE。Qt 6.8.3 由 The Qt Company 和贡献者提供。
+这些资料用于科普示意，数据来源机构未为本应用背书。位置为推算结果，不能用于导航或风险评估。

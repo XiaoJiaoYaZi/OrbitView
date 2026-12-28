@@ -83,7 +83,12 @@ void Galaxy::project(const View &v, double focal, QSizeF viewport) {
                 indices[count++] = k;
         }
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6,10,0)
     mesh.setIndexCount(count);
+#else
+    // Qt 6.8 uses the allocated index count. Pad with degenerate triangles.
+    std::fill(indices+count, indices+mesh.indexCount(), 0);
+#endif
     mesh.markVertexDataDirty();
     mesh.markIndexDataDirty();
     skyNode.markDirty(DirtyGeometry);
@@ -181,7 +186,12 @@ void Sphere::project(const View &v, QPointF center, double radius, double depth,
         triangle(i, j, i + columns);
         triangle(j, j + columns, i + columns);
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6,10,0)
     mesh.setIndexCount(used);
+#else
+    // Qt 6.8 uses the allocated index count. Pad with degenerate triangles.
+    std::fill(indices+used, indices+mesh.indexCount(), 0);
+#endif
     mesh.markVertexDataDirty();
     mesh.markIndexDataDirty();
     markDirty(DirtyGeometry);

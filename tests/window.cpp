@@ -1,6 +1,7 @@
 #include "globe.h"
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QtTest>
 #include <numeric>
 class WindowTest : public QObject {
@@ -118,6 +119,19 @@ class WindowTest : public QObject {
             QVERIFY(win->grabWindow().save(name + ".png"));
         };
         capture("layers");
+#ifdef Q_OS_DARWIN
+        click("privacyPolicy");
+        auto policyVisible = [&] {
+            for (auto *item : win->findChildren<QQuickItem *>())
+                if (item->isVisible() && item->property("text").toString() == "OrbitView 隐私政策")
+                    return true;
+            return false;
+        };
+        QTRY_VERIFY(policyVisible());
+        capture("privacy");
+        QTest::keyClick(win, Qt::Key_Escape);
+        QTRY_VERIFY(!policyVisible());
+#endif
         click("layer0", .3);
         QVERIFY(g->detail().isEmpty());
         capture("categories");
@@ -179,7 +193,10 @@ class WindowTest : public QObject {
         QTRY_VERIFY(!g->moving());
         QCOMPARE(g->detail()["group"].toString(), QString("千帆"));
         click("showCatalog");
+        win->requestActivate();
+        QTRY_VERIFY(win->isActive());
         click("search");
+        QTRY_VERIFY(find(win->contentItem(), "search")->hasActiveFocus());
         for (auto key : {Qt::Key_G, Qt::Key_P, Qt::Key_S, Qt::Key_Return})
             QTest::keyClick(win, key);
         QTRY_COMPARE(g->detail()["group"].toString(), QString("GPS"));
@@ -201,6 +218,11 @@ class WindowTest : public QObject {
         };
         for (auto size : {QSize(1360, 850), QSize(1180, 820), QSize(834, 1194), QSize(660, 800), QSize(507, 768),
                           QSize(360, 580)}) {
+#ifdef Q_OS_MACOS
+            // AppKit constrains a decorated window to the available display.
+            const auto available = win->screen()->availableGeometry().size();
+            size = size.boundedTo(available - QSize(0, win->frameMargins().top()));
+#endif
             win->resize(size);
             QTRY_COMPARE(win->size(), size);
             QTest::qWait(300);
@@ -440,10 +462,11 @@ class WindowTest : public QObject {
         QVERIFY(g->overview());
         QVERIFY(g->trails());
         const auto mapArea = g->mapRectToScene(g->boundingRect()).toRect();
+        // Exclude the sidebar and its animated glass from the sky comparison.
         auto skyPatch = [&] {
             const auto dpr = win->devicePixelRatio();
-            return win->grabWindow().copy(QRect((mapArea.topLeft() + QPoint(50, 120)) * dpr,
-                                                QSize(mapArea.width() - 130, mapArea.height() - 210) * dpr));
+            return win->grabWindow().copy(QRect((mapArea.topLeft() + QPoint(355, 120)) * dpr,
+                                                QSize(mapArea.width() - 435, mapArea.height() - 210) * dpr));
         };
         if (qEnvironmentVariableIsSet("ORBITVIEW_CAPTURE_FLIGHT")) {
             QVERIFY(QDir().mkpath("flight"));
@@ -599,10 +622,11 @@ class WindowTest : public QObject {
             const auto point =
                 (mapArea.topLeft() + QPointF(x * mapArea.width(), y * mapArea.height())) * win->devicePixelRatio();
             int total = 0;
-            for (int i = -20; i < 20; ++i)
-                for (int j = -20; j < 20; ++j)
+            const int half = qRound(20 * win->devicePixelRatio());
+            for (int i = -half; i < half; ++i)
+                for (int j = -half; j < half; ++j)
                     total += qGray(image.pixel(point.toPoint() + QPoint(i, j)));
-            return total / 1600;
+            return total / (4 * half * half);
         };
         QVERIFY(brightness(.22, .68) > brightness(.22, .22) + 15);
         QSignalSpy changed(g, &Globe::changed);

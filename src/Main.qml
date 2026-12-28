@@ -10,10 +10,41 @@ ApplicationWindow {
     width: 1360
     height: 850
     minimumWidth: 360
-    minimumHeight: 580
+    minimumHeight: Qt.platform.os === "ios" ? 0 : 580
     visible: true
     color: "#040b18"
     title: "OrbitView  ·  卫星与天体追踪"
+    Popup {
+        id: privacy
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(360, parent.width - 32)
+        height: Math.min(implicitHeight, parent.height - 32)
+        padding: 20
+        modal: true
+        focus: true
+        background: Rectangle { radius: 22; color: "#132237"; border.color: "#415069" }
+        contentItem: ColumnLayout {
+            spacing: 14
+            Label { text: "OrbitView 隐私政策"; color: win.ink; font.pixelSize: 19; font.bold: true }
+            ScrollView {
+                id: policyScroll
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 0
+                clip: true
+                contentWidth: availableWidth
+                Label {
+                    width: policyScroll.availableWidth
+                    color: win.ink
+                    font.pixelSize: 15
+                    wrapMode: Text.Wrap
+                    text: "本版本完全离线运行，无需账号。卫星、天体及近地掠过资料随应用安装，仅随版本更新。搜索和轨道推演均在设备上完成。\n\n应用不发起网络请求，不收集、上传或分享个人信息，不跟踪用户，也不读取设备位置。\n\n如有疑问，可通过 App Store 产品页的技术支持联系开发者。"
+                }
+            }
+            ToolKey { text: "关闭"; accent: true; Layout.alignment: Qt.AlignRight; onClicked: privacy.close() }
+        }
+    }
     readonly property color ink: "#e7effa"
     readonly property color muted: "#acbbd2"
     readonly property color cyan: "#83f4db"
@@ -241,7 +272,7 @@ ApplicationWindow {
         layer.smooth: true
         anchors.fill: parent
         clip: true
-        MapItem {
+        Earth {
             id: baseMap
             objectName: "earth"
             readonly property int dx: Math.round(win.viewCenter - globe.width / 2)
@@ -251,29 +282,7 @@ ApplicationWindow {
             x: dx - Math.abs(dx)
             y: dy - Math.abs(dy)
             enabled: false
-            latitude: 0
-            longitude: 0
-            zoom: 1.68
-            styleJson: JSON.stringify({
-                version: 8,
-                projection: {
-                    name: "globe"
-                },
-                sources: {},
-                fog: {
-                    "space-color": "#030918",
-                    "star-intensity": 0
-                },
-                layers: [
-                    {
-                        id: "ocean",
-                        type: "background",
-                        paint: {
-                            "background-color": "#030918"
-                        }
-                    }
-                ]
-            })
+
         }
         Globe {
             id: globe
@@ -396,6 +405,15 @@ ApplicationWindow {
                 }
                 Item {
                     Layout.fillWidth: true
+                }
+                ToolKey {
+                    objectName: "privacyPolicy"
+                    visible: Qt.platform.os === "ios" || Qt.platform.os === "osx"
+                    text: "隐私"
+                    hint: "查看隐私政策"
+                    flatStyle: true
+                    implicitWidth: 44
+                    onClicked: privacy.open()
                 }
                 ToolKey {
                     objectName: "collapseCatalog"
@@ -891,7 +909,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     spacing: 3
                     Caption {
-                        text: "CelesTrak  ·  " + globe.status
+                        text: "CelesTrak  ·  离线快照"
                         color: "#bed0e0"
                     }
                     Caption {
@@ -899,14 +917,7 @@ ApplicationWindow {
                         font.pixelSize: 11
                     }
                 }
-                ToolKey {
-                    glyph: "refresh"
-                    flatStyle: true
-                    hint: globe.status === "离线目录" ? "离线模式" : "刷新卫星目录"
-                    enabled: globe.status !== "离线目录"
-                    opacity: enabled ? 1 : .4
-                    onClicked: globe.refresh()
-                }
+
             }
         }
     }
@@ -1051,16 +1062,13 @@ ApplicationWindow {
     Item {
         id: modes
         objectName: "viewModes"
-        // The Apple bridge installs a platform view here when available.
-        property bool nativeGlass: false
-        width: win.narrow ? 166 : nativeGlass ? 210 : 172
+        width: win.narrow ? 166 : 172
         height: 52
         x: Math.round(win.narrow ? (parent.width - width) / 2 : Math.max(win.catalogShown && !win.compact ? side.x + side.width + 12 : 198, Math.min(win.viewCenter - width / 2, parent.width - width - 256)))
         y: win.edge
         visible: !(win.compact && win.catalogShown)
         LiquidModes {
             anchors.fill: parent
-            visible: !modes.nativeGlass
             controller: globe
             backdrop: scene
             frosted: blur
@@ -1277,7 +1285,7 @@ ApplicationWindow {
                         color: time.live ? cyan : '#ffc783'
                     }
                     Caption {
-                        text: !time.rate ? '已暂停' : time.replay ? '历史回放' : time.live ? '实时推演' : '时间推演'
+                        text: !time.rate ? '已暂停' : time.replay ? '历史回放' : time.live ? '本地推演' : '时间推演'
                         color: time.live ? cyan : '#ffd295'
                         font.weight: Font.DemiBold
                     }

@@ -234,7 +234,6 @@ class Check : public QObject {
         QCOMPARE(g.viewZoom(), 32.5);
     }
     void controls() {
-        qputenv("MAPNATIVE_OFFLINE", "1");
         Globe g;
         g.freeze(1798124400);
         QCOMPARE(g.catalog().size(), 50);

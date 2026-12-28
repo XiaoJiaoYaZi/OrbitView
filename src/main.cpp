@@ -5,9 +5,6 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS)
-void installAppleGlass(QQuickWindow *, Globe *);
-#endif
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("OrbitView");
@@ -28,10 +25,6 @@ int main(int argc, char **argv) {
         auto globe = win->findChild<Globe *>();
         auto args = app.arguments();
         int test = args.indexOf("--test");
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS)
-        if (test < 0)
-            installAppleGlass(win, globe);
-#endif
         if (test >= 0 && test + 1 < args.size()) {
             globe->freeze(1798124400);
             bool starlink = args.contains("--starlink");
