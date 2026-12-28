@@ -19,14 +19,6 @@ layout(binding = 1) uniform sampler2D sceneTexture;
 layout(binding = 2) uniform sampler2D blurTexture;
 layout(binding = 3) uniform sampler2D labelTexture;
 
-// Outward normal and signed distance, in logical pixels.
-vec3 capsule(vec2 p, vec2 halfSize) {
-    float span = halfSize.x - halfSize.y;
-    p.x -= clamp(p.x, -span, span);
-    float len = length(p);
-    return vec3(p / max(len, 0.001), len - halfSize.y);
-}
-
 #include "glass.glsl"
 
 vec2 captureUV(vec2 p) {

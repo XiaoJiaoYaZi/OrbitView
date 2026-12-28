@@ -1240,7 +1240,7 @@ ApplicationWindow {
         objectName: 'timeDock'
         frost: .42
         width: Math.min(880, parent.width - win.railWidth - 2 * win.edge - (win.railWidth ? 14 : 0))
-        height: win.narrow ? 100 : 78
+        height: win.narrow ? 108 : 78
         x: Math.round(win.viewCenter - width / 2 + (win.railWidth && width < 880 ? 7 : 0))
         y: parent.height - win.edge - height
         radius: 30
@@ -1309,67 +1309,29 @@ ApplicationWindow {
         }
         Item {
             x: win.narrow ? 14 : timelineSpace.x + 14
-            y: win.narrow ? 45 : 10
+            y: win.narrow ? 50 : 10
             width: win.narrow ? parent.width - 28 : timelineSpace.width
             height: 50
-            Slider {
+            LiquidSlider {
                 id: line
                 objectName: 'timeline'
+                Accessible.name: '时间轴'
+                palette.highlight: win.cyan
                 from: 0
                 to: 3600
                 value: time.offset
                 width: parent.width
                 height: 44
                 onMoved: globe.seek(value)
-                hoverEnabled: true
-                background: Rectangle {
-                    id: railArt
-                    layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
-                    layer.smooth: true
-                    x: line.leftPadding
-                    y: line.height / 2 - 2
-                    width: line.availableWidth
-                    height: 4
-                    radius: 2
-                    color: '#36d8e6ff'
-                    Rectangle {
-                        width: line.visualPosition * parent.width
-                        height: 4
-                        radius: 2
-                        color: cyan
-                    }
-                    Repeater {
-                        model: 13
-                        Rectangle {
-                            required property int index
-                            x: (parent.width - 2) * index / 12
-                            width: 2
-                            height: 4
-                            color: '#72ffffff'
-                            radius: 1
-                        }
-                    }
-                }
-                handle: LiquidThumb {
-                    objectName: 'timeThumb'
-                    x: line.leftPadding + (line.availableWidth - width) * line.visualPosition
-                    y: (line.height - height) / 2
-                    width: 28
-                    height: 18
-                    hot: line.hovered
-                    pressed: line.pressed
-                    focused: line.visualFocus
-                    rail: railArt
-                    tint: '#96b2fff2'
-                }
             }
             Repeater {
                 model: 5
                 Caption {
                     required property int index
-                    y: 34
+                    y: 39
                     visible: parent.width >= 248 || index % 2 === 0
-                    x: 5 + (parent.width - 10 - width) * index / 4
+                    x: Math.max(0, Math.min(parent.width - width, line.handle.width / 2
+                                           + (line.availableWidth - line.handle.width) * index / 4 - width / 2))
                     text: index === 0 ? '起点' : '+' + (index * 15) + ' min'
                     font.pixelSize: 11
                 }

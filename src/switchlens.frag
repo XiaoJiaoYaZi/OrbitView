@@ -18,24 +18,17 @@ layout(std140, binding = 0) uniform buf {
 
 // The track is part of this pass, not a rectangle behind the lens: its
 // unrefracted ends must disappear even where the raised glass is clear.
-vec3 capsule(vec2 p, vec2 size) {
-    float span = (size.x - size.y) * 0.5;
-    p.x -= clamp(p.x, -span, span);
-    float len = length(p);
-    return vec3(p / max(len, 0.001), len - size.y * 0.5);
-}
-
 void main() {
     vec2 p = (qt_TexCoord0 - 0.5) * extent;
     vec2 q = p - vec2(shift, 0.0);
-    vec3 lens = capsule(q, thumbSize);
+    vec3 lens = capsule(q, thumbSize * 0.5);
     float aa = max(0.01, 0.65 * fwidth(p.x));
     float inside = coverage(lens.z, aa);
     float depth = max(-lens.z, 0.0);
     float glass = smoothstep(0.10, 0.97, pressure);
     float haze = 4.0 * glass * (1.0 - glass);
-    float track = coverage(capsule(p, railSize).z, aa);
-    float distanceToShadow = capsule(q - vec2(0.0, 0.75 + 1.6 * pressure), thumbSize).z;
+    float track = coverage(capsule(p, railSize * 0.5).z, aa);
+    float distanceToShadow = capsule(q - vec2(0.0, 0.75 + 1.6 * pressure), thumbSize * 0.5).z;
     float shadow = 0.33 * exp(-max(0.0, distanceToShadow) / (0.85 + pressure * 2.1));
     vec2 delta = p - light;
     float spot = glint * exp(-dot(delta, delta) / 320.0);
@@ -58,11 +51,11 @@ void main() {
     float curl = glass * shoulder * join;
     ray.x -= 0.31 * curl * q.x;
     ray.y *= 1.0 - 0.24 * curl * smoothstep(0.1, 0.8, abs(pos.y));
-    float band = coverage(capsule(ray, railSize).z, aa + 4.6 * haze);
+    float band = coverage(capsule(ray, railSize * 0.5).z, aa + 4.6 * haze);
     // The open parts of the lens transmit the actual panel underneath.
     vec4 face = vec4(color, 1.0) * band;
     float rim = bell((depth - 0.65) / 0.62);
-    float reflection = coverage(capsule(p - lens.xy * 6.0, railSize).z, 2.5);
+    float reflection = coverage(capsule(p - lens.xy * 6.0, railSize * 0.5).z, 2.5);
     face = mix(face, vec4(color, 1.0), 0.52 * reflection * rim);
     face = mix(face, vec4(0.0, 0.02, 0.04, 1.0), (0.26 + 0.24 * band) * rim + 0.09 * bell(depth / 3.4));
     vec2 key = normalize(vec2(-0.65, -0.76) + 0.48 * glint * clamp(light / railSize, -1.0, 1.0));

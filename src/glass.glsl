@@ -4,6 +4,14 @@ float coverage(float d, float aa) {
 
 float bell(float x) { return exp(-x * x); }
 
+// Outward normal and signed distance, in logical pixels.
+vec3 capsule(vec2 p, vec2 halfSize) {
+    float span = halfSize.x - halfSize.y;
+    p.x -= clamp(p.x, -span, span);
+    float len = length(p);
+    return vec3(p / max(len, 0.001), len - halfSize.y);
+}
+
 // The surface normal along the straight runs also turns slightly toward
 // the ends. Narrow grazing reflections feather into a wider inner caustic.
 float specular(vec3 edge, vec2 pos, vec2 axis, float aa, float spot) {

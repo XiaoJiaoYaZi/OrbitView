@@ -14,12 +14,9 @@ layout(std140, binding = 0) uniform buf {
     float pressure;
     float glint;
     vec4 tint;
-    float railOpacity;
-    vec4 railRect;
 };
 layout(binding = 1) uniform sampler2D sceneTexture;
 layout(binding = 2) uniform sampler2D blurTexture;
-layout(binding = 3) uniform sampler2D railTexture;
 
 #include "glass.glsl"
 
@@ -65,14 +62,6 @@ void main() {
     float veil = frost * (1.0 - smoothstep(0.0, 0.78, wrap));
     vec3 glass = mix(clear, fog, veil) * (1.0 - 0.46 * smoothstep(0.38, 0.90, field));
     glass = mix(glass, vec3(0.035, 0.072, 0.14), veil * 0.6);
-    // Refract the timeline ticks or the switch track, never the thumb itself.
-    if (railRect.z > 0.0) {
-        vec2 railUV = (ray - railRect.xy) / railRect.zw;
-        if (all(greaterThanEqual(railUV, vec2(0.0))) && all(lessThanEqual(railUV, vec2(1.0)))) {
-            vec4 rail = texture(railTexture, railUV) * railOpacity;
-            glass = glass * (1.0 - rail.a) + rail.rgb;
-        }
-    }
     glass = glass * (1.0 - tint.a) + tint.rgb;
     vec2 delta = p - light;
     float spot = glint * exp(-dot(delta, delta) / (740.0 * scale));

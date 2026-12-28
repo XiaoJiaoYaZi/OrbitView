@@ -320,15 +320,32 @@ class WindowTest : public QObject {
         QVERIFY(lens);
         QTest::mouseMove(win, point(play, .5));
         QTRY_COMPARE(button->property("glint").toReal(), 1.0);
+        const auto restingSize = lens->size();
+        QTest::mouseMove(win, point(thumb, .5));
+        QTRY_COMPARE(lens->property("glint").toReal(), 1.0);
         QTest::mousePress(win, Qt::LeftButton, {}, point(thumb, .5));
         QTRY_COMPARE(lens->property("pressure").toReal(), 1.0);
+        QVERIFY(lens->width() > restingSize.width() * 1.3);
+        QVERIFY(lens->height() > restingSize.height() * 1.3);
         for (double f : {.25, .75, .5}) {
             QTest::mouseMove(win, point(line, f), 15);
             QTRY_VERIFY(qAbs(g->clock()["offset"].toDouble() - f * 3600) < 150);
-            QVERIFY(qAbs(point(thumb, .5).x() - point(line, f).x()) < 3);
+            const auto cap = point(thumb, .5);
+            QVERIFY(qAbs(cap.x() - point(line, f).x()) < 3);
+            // Sample the actual rendered strip, not the QML geometry. Its
+            // round tip must stop at the handle even away from the midpoint.
+            const auto image = win->grabWindow();
+            auto filled = [&](int dx) {
+                auto color = image.pixelColor((cap + QPoint(dx, 0)) * win->devicePixelRatio());
+                return color.green() > 200 && color.green() - color.red() > 55;
+            };
+            QVERIFY(filled(-3));
+            QVERIFY(!filled(3));
         }
         QTest::mouseRelease(win, Qt::LeftButton, {}, point(line, .5));
         QTRY_COMPARE(lens->property("pressure").toReal(), 0.0);
+        QTest::mouseMove(win, point(line, .5) - QPoint(0, 70));
+        QTRY_COMPARE(lens->size(), restingSize);
         QTRY_COMPARE(button->property("glint").toReal(), 0.0);
         QCOMPARE(g->clock()["rate"].toInt(), 0);
     }
