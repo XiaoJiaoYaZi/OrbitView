@@ -181,52 +181,6 @@ ApplicationWindow {
         color: "#21e4efff"
         width: parent.width
     }
-    component LayerSwitch: Switch {
-        id: control
-        required property bool active
-        checked: active
-        implicitWidth: 46
-        implicitHeight: 44
-        padding: 0
-        hoverEnabled: true
-        Accessible.role: Accessible.CheckBox
-        Accessible.checked: checked
-        contentItem: null
-        background: null
-        indicator: Item {
-            id: track
-            anchors.centerIn: parent
-            width: 40
-            height: 23
-            LiquidSurface {
-                id: switchRail
-                anchors.fill: parent
-                focused: control.visualFocus
-                hot: control.hovered
-                tint: control.checked ? '#bb2bcaa6' : '#568293ad'
-                Behavior on tint { ColorAnimation { duration: 160 } }
-                // Only the raised thumb needs a separate image of the rail.
-                layer.enabled: knob.lift > 0 && visible && GraphicsInfo.api !== GraphicsInfo.Software
-                layer.smooth: true
-            }
-            LiquidThumb {
-                id: knob
-                rail: switchRail.layer.enabled ? switchRail : null
-                railOpacity: lift
-                x: 2 + control.visualPosition * (track.width - width - 4)
-                y: 2
-                width: 19
-                height: 19
-                hot: control.hovered
-                pressed: control.down
-                tint: '#c8eaffff'
-                Behavior on x {
-                    enabled: !control.down
-                    NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: .85 }
-                }
-            }
-        }
-    }
     component RowGlass: LiquidSurface {
         required property AbstractButton control
         property bool selected: false
@@ -554,34 +508,41 @@ ApplicationWindow {
                         readonly property bool on: !!(mask & (1 << index))
                         Accessible.name: names[index]
                         onClicked: jump(index)
-                        background: RowGlass { control: layer }
+                        background: RowGlass {
+                            control: layer
+                            hot: layer.hovered && !toggle.hovered && !toggle.down
+                        }
                         contentItem: RowLayout {
                             spacing: 8
-                            opacity: layer.on ? 1 : .55
                             Item {
                                 width: 0
                             }
                             Glyph {
+                                opacity: layer.on ? 1 : .55
                                 icon: icons[layer.index]
                                 extent: 20
                             }
                             Caption {
+                                opacity: layer.on ? 1 : .55
                                 text: names[layer.index]
                                 font.pixelSize: 14
                                 color: ink
                                 Layout.fillWidth: true
                             }
                             Caption {
+                                opacity: layer.on ? 1 : .55
                                 text: [win.numberText(win.activeCount) + " / " + win.numberText(globe.count - globe.starlinkCount), "", "", shortcuts.filter(o => o.kind === 3).length, shortcuts.filter(o => o.kind === 4).length, globe.starlinkCount.toLocaleString(Qt.locale("en_US"), "f", 0)][layer.index]
                                 font.weight: Font.Medium
                                 font.pixelSize: 13
                             }
                             Glyph {
+                                opacity: layer.on ? 1 : .55
                                 visible: layer.index === 0
                                 icon: "arrow"
                                 extent: 13
                             }
-                            LayerSwitch {
+                            LiquidSwitch {
+                                id: toggle
                                 objectName: "toggle" + layer.index
                                 active: layer.on
                                 Accessible.name: "显示" + names[layer.index]
@@ -836,7 +797,7 @@ ApplicationWindow {
                                             }
                                         }
                                     }
-                                    LayerSwitch {
+                                    LiquidSwitch {
                                         objectName: "toggle" + groupRow.modelData.name
                                         Accessible.name: "显示" + groupRow.modelData.name
                                         active: !!(win.activeBits & groupRow.modelData.bit)
@@ -869,7 +830,7 @@ ApplicationWindow {
                     Caption {
                         text: "显示"
                     }
-                    LayerSwitch {
+                    LiquidSwitch {
                         objectName: "currentSwitch"
                         Accessible.name: "显示当前分类"
                         active: !!(win.activeBits & win.currentCategory.bit)

@@ -287,15 +287,28 @@ class WindowTest : public QObject {
         const int initial = win->property("mask").toInt();
         auto knob = find(toggle, "thumbLens");
         QVERIFY(knob && toggle->property("checked").toBool());
+        const auto restWidth = knob->property("thumbWidth").toReal();
+        const auto restHeight = knob->property("thumbHeight").toReal();
+        QVERIFY(restWidth > restHeight && restHeight < knob->height());
         QTest::mousePress(win, Qt::LeftButton, {}, point(toggle, .7));
         QTRY_COMPARE(knob->property("pressure").toReal(), 1.0);
-        for (double f : {.55, .4, .25, .12})
-            QTest::mouseMove(win, point(toggle, f), 10);
-        QVERIFY(toggle->property("position").toReal() < .5);
-        QCOMPARE(win->property("mask").toInt(), initial);
+        QVERIFY(knob->property("thumbWidth").toReal() > restWidth * 1.5);
+        QVERIFY(knob->property("thumbHeight").toReal() > restHeight * 1.5);
+        // Reverse twice without releasing. Each rail color must catch up
+        // with the preview, but none of the previews may change the model.
+        for (bool right : {false, true, false}) {
+            for (double f : {.55, .4, .25, .12})
+                QTest::mouseMove(win, point(toggle, right ? 1 - f : f), 10);
+            QTRY_COMPARE(knob->property("travel").toReal(), right ? 1.0 : 0.0);
+            QTRY_COMPARE(knob->property("fill").toReal(), right ? 1.0 : 0.0);
+            QCOMPARE(knob->property("pressure").toReal(), 1.0);
+            QCOMPARE(win->property("mask").toInt(), initial);
+        }
         QTest::mouseRelease(win, Qt::LeftButton, {}, point(toggle, .12));
         QTRY_COMPARE(win->property("mask").toInt(), initial ^ 4);
         QTRY_COMPARE(knob->property("pressure").toReal(), 0.0);
+        QCOMPARE(knob->property("thumbWidth").toReal(), restWidth);
+        QCOMPARE(knob->property("thumbHeight").toReal(), restHeight);
         QVERIFY(g->detail().isEmpty());
         click("toggle2");
         QCOMPARE(win->property("mask").toInt(), initial);
